@@ -1,7 +1,102 @@
 <?php
+session_start();
 require 'db.php';
 
-$allowedViews = ['home', 'mark', 'records'];
+/**
+ * Verifies key columns, status enum options, and unique index on `attendance`.
+ * Returns ['ok' => bool, 'issues' => string[], 'warnings' => string[]]
+ */
+function verifyAttendanceSchema(PDO $pdo): array {
+    $issues = [];
+    $warnings = [];
+
+    try {
+        $columns = $pdo->query("SHOW COLUMNS FROM attendance")->fetchAll();
+    } catch (Throwable $e) {
+        return [
+            'ok'       => false,
+            'issues'   => ["Could not read `attendance` table: " . $e->getMessage()],
+            'warnings' => [],
+        ];
+    }
+
+    if (empty($columns)) {
+        return [
+            'ok'       => false,
+            'issues'   => ["`attendance` table has no columns."],
+            'warnings' => [],
+        ];
+    }
+
+    $byField = [];
+    foreach ($columns as $col) {
+        $byField[$col['Field']] = $col;
+    }
+
+    $required = ['id', 'student_id', 'class_id', 'attendance_date', 'status', 'remarks'];
+    foreach ($required as $reqCol) {
+        if (!isset($byField[$reqCol])) {
+            $issues[] = "Missing required column `attendance.{$reqCol}`.";
+        }
+    }
+
+    if (!isset($byField['proof_file'])) {
+        $warnings[] = "Optional column `attendance.proof_file` is not added yet (needed for uploading excuse proof files).";
+    }
+
+    if (isset($byField['status'])) {
+        $statusType = (string) $byField['status']['Type'];
+        if (stripos($statusType, 'enum(') === 0 && stripos($statusType, "'Excused'") === false) {
+            $warnings[] = "`attendance.status` is `{$statusType}` and does not yet include `'Excused'`.";
+        }
+    }
+
+    try {
+        $indexes = $pdo->query("SHOW INDEX FROM attendance")->fetchAll();
+        $uniqueSets = [];
+        foreach ($indexes as $idx) {
+            if ((int) ($idx['Non_unique'] ?? 1) === 0) {
+                $keyName = $idx['Key_name'];
+                $uniqueSets[$keyName][(int) $idx['Seq_in_index']] = $idx['Column_name'];
+            }
+        }
+
+        $hasAttendanceUnique = false;
+        foreach ($uniqueSets as $cols) {
+            ksort($cols);
+            $colList = array_values($cols);
+            if (
+                $colList === ['student_id', 'attendance_date'] ||
+                $colList === ['student_id', 'class_id', 'attendance_date']
+            ) {
+                $hasAttendanceUnique = true;
+                break;
+            }
+        }
+
+        if (!$hasAttendanceUnique) {
+            $warnings[] = "No unique key found on `(student_id, attendance_date)` — `ON DUPLICATE KEY UPDATE` may insert duplicates instead of updating.";
+        }
+    } catch (Throwable $e) {
+        $warnings[] = "Could not inspect indexes on `attendance`: " . $e->getMessage();
+    }
+
+    return [
+        'ok'       => empty($issues),
+        'issues'   => $issues,
+        'warnings' => $warnings,
+    ];
+}
+
+$schemaCheck = verifyAttendanceSchema($pdo);
+
+$errorNotice = $_SESSION['attendance_error'] ?? '';
+unset($_SESSION['attendance_error']);
+
+$savedCount = (int) ($_SESSION['attendance_saved_count'] ?? 0);
+unset($_SESSION['attendance_saved_count']);
+
+$allowedViews = ['home', 'mark', 'records', 'excused'];
 $view = isset($_GET['view']) && in_array($_GET['view'], $allowedViews, true)
     ? $_GET['view']
     : 'home';
@@ -36,15 +131,31 @@ $filterClassId = isset($_GET['class_id']) && $_GET['class_id'] !== ''
     ? (int) $_GET['class_id']
     : 0;
 
+$allowedStatusFilters = ['', 'absents_lates', 'Absent', 'Late', 'Excused', 'Present'];
+$filterStatus = isset($_GET['status']) && in_array($_GET['status'], $allowedStatusFilters, true)
+    ? $_GET['status']
+    : '';
+
+$hasProofColumn = !in_array(
+    "Optional column `attendance.proof_file` is not added yet (needed for uploading excuse proof files).",
+    $schemaCheck['warnings'],
+    true
+);
+$proofSelect = $hasProofColumn ? "a.proof_file" : "NULL AS proof_file";
+
 $records = [];
-if ($view === 'records') {
+$counts = ['total' => 0, 'Present' => 0, 'Late' => 0, 'Absent' => 0, 'Excused' => 0];
+
+if ($view === 'records' && $schemaCheck['ok']) {
     $recordsSql = "SELECT
+                     a.id,
                      a.attendance_date,
                      c.class_name,
                      s.student_code,
                      s.full_name,
                      a.status,
-                     a.remarks
+                     a.remarks,
+                     {$proofSelect}
                    FROM attendance a
                    INNER JOIN students s ON a.student_id = s.id
                    INNER JOIN classes c ON a.class_id = c.id
@@ -61,29 +172,78 @@ if ($view === 'records') {
         $params[':class_id'] = $filterClassId;
     }
 
+    if ($filterStatus === 'absents_lates') {
+        $recordsSql .= " AND a.status IN ('Absent', 'Late', 'Excused')";
+    } elseif ($filterStatus !== '') {
+        $recordsSql .= " AND a.status = :status";
+        $params[':status'] = $filterStatus;
+    }
+
     $recordsSql .= " ORDER BY a.attendance_date DESC, c.class_name ASC, s.full_name ASC";
 
     $recordsStmt = $pdo->prepare($recordsSql);
     $recordsStmt->execute($params);
     $records = $recordsStmt->fetchAll();
+
+    $counts['total'] = count($records);
+    foreach ($records as $r) {
+        if (isset($counts[$r['status']])) {
+            $counts[$r['status']]++;
+        }
+    }
 }
 
-// Quick counts for Home screen
-$summary = ['classes' => count($classes), 'students' => 0, 'today_logs' => 0];
+$excusedRecords = [];
+if ($view === 'excused' && $schemaCheck['ok']) {
+    $excusedSql = "SELECT
+                     a.id,
+                     a.attendance_date,
+                     c.class_name,
+                     s.student_code,
+                     s.full_name,
+                     a.remarks,
+                     {$proofSelect}
+                   FROM attendance a
+                   INNER JOIN students s ON a.student_id = s.id
+                   INNER JOIN classes c ON a.class_id = c.id
+                   WHERE a.status = 'Excused'";
+    $excusedParams = [];
+
+    if ($filterDate !== '') {
+        $excusedSql .= " AND a.attendance_date = :attendance_date";
+        $excusedParams[':attendance_date'] = $filterDate;
+    }
+
+    if ($filterClassId > 0) {
+        $excusedSql .= " AND a.class_id = :class_id";
+        $excusedParams[':class_id'] = $filterClassId;
+    }
+
+    $excusedSql .= " ORDER BY a.attendance_date DESC, c.class_name ASC, s.full_name ASC";
+
+    $excusedStmt = $pdo->prepare($excusedSql);
+    $excusedStmt->execute($excusedParams);
+    $excusedRecords = $excusedStmt->fetchAll();
+}
+
+$summary = ['classes' => count($classes), 'students' => 0, 'today_logs' => 0, 'excused_total' => 0];
 if ($view === 'home') {
     $summary['students'] = (int) $pdo->query("SELECT COUNT(*) FROM students")->fetchColumn();
-    $todayStmt = $pdo->prepare("SELECT COUNT(*) FROM attendance WHERE attendance_date = CURDATE()");
-    $todayStmt->execute();
-    $summary['today_logs'] = (int) $todayStmt->fetchColumn();
+    if ($schemaCheck['ok']) {
+        $summary['today_logs'] = (int) $pdo->query("SELECT COUNT(*) FROM attendance WHERE attendance_date = CURDATE()")->fetchColumn();
+        $summary['excused_total'] = (int) $pdo->query("SELECT COUNT(*) FROM attendance WHERE status = 'Excused'")->fetchColumn();
+    }
 }
 
 $savedNotice = isset($_GET['saved']) && $_GET['saved'] === '1';
+$uploadedNotice = isset($_GET['uploaded']) && $_GET['uploaded'] === '1';
 
 function statusBadgeClass(string $status): string {
     return match ($status) {
-        'Absent' => 'badge-absent',
-        'Late'   => 'badge-late',
-        default  => 'badge-present',
+        'Absent'  => 'badge-absent',
+        'Late'    => 'badge-late',
+        'Excused' => 'badge-excused',
+        default   => 'badge-present',
     };
 }
 ?>
@@ -93,7 +253,7 @@ function statusBadgeClass(string $status): string {
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Student Attendance System</title>
-  <link rel="stylesheet" href="css/style.css?v=2" />
+  <link rel="stylesheet" href="css/style.css?v=4" />
 </head>
 <body>
   <header class="top-header">
@@ -113,6 +273,10 @@ function statusBadgeClass(string $status): string {
           class="nav-btn <?= $view === 'mark' ? 'active' : '' ?>"
         >Mark Attendance</a>
         <a
+          href="index.php?view=excused"
+          class="nav-btn <?= $view === 'excused' ? 'active' : '' ?>"
+        >Excused Absences</a>
+        <a
           href="index.php?view=records"
           class="nav-btn <?= $view === 'records' ? 'active' : '' ?>"
         >Attendance Records</a>
@@ -125,41 +289,50 @@ function statusBadgeClass(string $status): string {
       <p class="notice" role="status"><strong>Attendance saved to database.</strong></p>
     <?php endif; ?>
 
+    <?php if ($uploadedNotice): ?>
+      <p class="notice" role="status"><strong>Excuse proof file attached successfully.</strong></p>
+    <?php endif; ?>
+    
     <?php if ($view === 'home'): ?>
-      <section aria-labelledby="home-heading" class="home-hero">
+      <section aria-labelledby="home-heading" class="panel-card home-hero">
         <h2 id="home-heading">Home Overview</h2>
         <p class="home-lead">
-          Welcome! Select an option in the header or below to mark daily attendance or review saved records.
+          Welcome! Select an option in the header or below to mark daily attendance, manage excused absences with proof, or review saved records.
         </p>
 
         <div class="stats-grid">
           <div class="stat-card">
-            <span class="stat-label">Classes</span>
+            <span class="stat-label">CLASSES</span>
             <strong class="stat-value"><?= $summary['classes'] ?></strong>
           </div>
           <div class="stat-card">
-            <span class="stat-label">Total Students</span>
+            <span class="stat-label">TOTAL STUDENTS</span>
             <strong class="stat-value"><?= $summary['students'] ?></strong>
           </div>
           <div class="stat-card">
-            <span class="stat-label">Logs Marked Today</span>
+            <span class="stat-label">LOGS MARKED TODAY</span>
             <strong class="stat-value"><?= $summary['today_logs'] ?></strong>
+          </div>
+          <div class="stat-card">
+            <span class="stat-label">EXCUSED ABSENCES</span>
+            <strong class="stat-value"><?= $summary['excused_total'] ?></strong>
           </div>
         </div>
 
         <div class="bulk-actions home-actions">
           <a class="btn-link btn-primary btn-lg" href="index.php?view=mark">Mark Attendance</a>
+          <a class="btn-link btn-lg" href="index.php?view=excused">Excused Absences</a>
           <a class="btn-link btn-lg" href="index.php?view=records">Attendance Records</a>
         </div>
       </section>
 
     <?php elseif ($view === 'mark'): ?>
-      <section aria-labelledby="mark-attendance-heading">
-        <h2 id="mark-attendance-heading">Mark Attendance</h2>
+      <section aria-labelledby="mark-attendance-heading" class="panel-card">
+        <h2 id="mark-attendance-heading" class="section-title">Mark Attendance</h2>
 
-        <form id="class-switch-form" action="index.php" method="GET" class="filters">
+        <form id="class-switch-form" action="index.php" method="GET" class="sub-card class-toolbar">
           <input type="hidden" name="view" value="mark" />
-          <div>
+          <div class="field-group">
             <label for="form_class_id">Select Class to Load Students</label>
             <select id="form_class_id" name="form_class_id" onchange="this.form.submit()">
               <?php if (empty($classes)): ?>
@@ -177,7 +350,7 @@ function statusBadgeClass(string $status): string {
             </select>
           </div>
 
-          <div class="bulk-actions" aria-label="Bulk status actions">
+          <div class="stack-buttons" aria-label="Bulk status actions">
             <button type="button" id="mark-all-present">Mark All Present</button>
             <button type="button" id="mark-all-absent">Mark All Absent</button>
           </div>
@@ -186,133 +359,359 @@ function statusBadgeClass(string $status): string {
         <form id="attendance-form" action="save_attendance.php" method="POST">
           <input type="hidden" name="class_id" value="<?= (int) $selectedFormClassId ?>" />
 
-          <div class="filters">
-            <div>
+          <div class="sub-card">
+            <div class="field-group">
               <label for="attendance_date">Date</label>
               <input type="date" id="attendance_date" name="attendance_date" required />
             </div>
           </div>
 
-          <table>
+          <div class="table-card">
+            <table class="clean-table">
+              <thead>
+                <tr>
+                  <th>STUDENT ID</th>
+                  <th>STUDENT NAME</th>
+                  <th>STATUS</th>
+                  <th>REMARKS</th>
+                </tr>
+              </thead>
+              <tbody id="student-rows">
+                <?php if (empty($students)): ?>
+                  <tr>
+                    <td colspan="4">No students found for this class.</td>
+                  </tr>
+                <?php else: ?>
+                  <?php foreach ($students as $student): ?>
+                    <?php $sid = (int) $student['id']; ?>
+                    <tr data-student-id="<?= $sid ?>">
+                      <td><?= htmlspecialchars($student['student_code']) ?></td>
+                      <td><?= htmlspecialchars($student['full_name']) ?></td>
+                      <td class="radio-group">
+                        <label><input type="radio" name="status[<?= $sid ?>]" value="Present" checked required /> Present</label>
+                        <label><input type="radio" name="status[<?= $sid ?>]" value="Absent" /> Absent</label>
+                        <label><input type="radio" name="status[<?= $sid ?>]" value="Late" /> Late</label>
+                        <label><input type="radio" name="status[<?= $sid ?>]" value="Excused" /> Excused</label>
+                      </td>
+                      <td>
+                        <input type="text" name="remarks[<?= $sid ?>]" placeholder="Optional note" />
+                      </td>
+                    </tr>
+                  <?php endforeach; ?>
+                <?php endif; ?>
+              </tbody>
+            </table>
+          </div>
+
+          <div class="form-submit-right">
+            <button type="submit" <?= empty($students) ? 'disabled' : '' ?>>Save Attendance</button>
+          </div>
+        </form>
+      </section>
+
+    <?php elseif ($view === 'excused'): ?>
+      <section aria-labelledby="excused-heading" class="panel-card">
+        <h2 id="excused-heading" class="section-title">Excused Absences &amp; Proof Attachments</h2>
+        <p class="section-subtitle">
+          Students marked as <strong>Excused</strong> appear below. Attach a medical note, parent letter, or other proof (PDF, JPG, PNG, WEBP up to 5 MB).
+        </p>
+
+        <form action="index.php" method="GET" class="sub-card filter-toolbar">
+          <input type="hidden" name="view" value="excused" />
+
+          <div class="filter-inputs">
+            <div class="field-group">
+              <label for="excused_date">Filter by Date</label>
+              <input
+                type="date"
+                id="excused_date"
+                name="date"
+                value="<?= htmlspecialchars($filterDate) ?>"
+              />
+            </div>
+
+            <div class="field-group">
+              <label for="excused_class">Filter by Class</label>
+              <select id="excused_class" name="class_id">
+                <option value="">All Classes</option>
+                <?php foreach ($classes as $class): ?>
+                  <option
+                    value="<?= (int) $class['id'] ?>"
+                    <?= (int) $class['id'] === $filterClassId ? 'selected' : '' ?>
+                  >
+                    <?= htmlspecialchars($class['class_name']) ?>
+                  </option>
+                <?php endforeach; ?>
+              </select>
+            </div>
+          </div>
+
+          <div class="stack-buttons">
+            <button type="submit">Filter</button>
+            <a class="btn-link" href="index.php?view=excused">Reset</a>
+          </div>
+        </form>
+
+        <div class="table-card">
+          <table class="clean-table">
             <thead>
               <tr>
-                <th>Student ID</th>
-                <th>Student Name</th>
-                <th>Status</th>
-                <th>Remarks</th>
+                <th>DATE</th>
+                <th>CLASS</th>
+                <th>STUDENT</th>
+                <th>REMARKS</th>
+                <th>PROOF DOCUMENT</th>
+                <th>ATTACH / REPLACE PROOF</th>
               </tr>
             </thead>
-            <tbody id="student-rows">
-              <?php if (empty($students)): ?>
+            <tbody>
+              <?php if (empty($excusedRecords)): ?>
                 <tr>
-                  <td colspan="4">No students found for this class.</td>
+                  <td colspan="6">No excused absences found. Mark a student as "Excused" on the Mark Attendance page first.</td>
                 </tr>
               <?php else: ?>
-                <?php foreach ($students as $student): ?>
-                  <?php $sid = (int) $student['id']; ?>
-                  <tr data-student-id="<?= $sid ?>">
-                    <td><?= htmlspecialchars($student['student_code']) ?></td>
-                    <td><?= htmlspecialchars($student['full_name']) ?></td>
-                    <td class="radio-group">
-                      <label><input type="radio" name="status[<?= $sid ?>]" value="Present" checked required /> Present</label>
-                      <label><input type="radio" name="status[<?= $sid ?>]" value="Absent" /> Absent</label>
-                      <label><input type="radio" name="status[<?= $sid ?>]" value="Late" /> Late</label>
+                <?php foreach ($excusedRecords as $row): ?>
+                  <?php
+                    $remarksText = ($row['remarks'] !== null && $row['remarks'] !== '')
+                        ? htmlspecialchars($row['remarks'])
+                        : '—';
+                    $hasProof = !empty($row['proof_file']);
+                  ?>
+                  <tr>
+                    <td><?= htmlspecialchars($row['attendance_date']) ?></td>
+                    <td><?= htmlspecialchars($row['class_name']) ?></td>
+                    <td>
+                      <strong><?= htmlspecialchars($row['full_name']) ?></strong><br />
+                      <span class="muted-code"><?= htmlspecialchars($row['student_code']) ?></span>
+                    </td>
+                    <td><?= $remarksText ?></td>
+                    <td>
+                      <?php if ($hasProof): ?>
+                        <a
+                          class="proof-link"
+                          href="uploads/<?= rawurlencode($row['proof_file']) ?>"
+                          target="_blank"
+                          rel="noopener"
+                        >View Proof</a>
+                      <?php else: ?>
+                        <span class="badge badge-excused">Missing Proof</span>
+                      <?php endif; ?>
                     </td>
                     <td>
-                      <input type="text" name="remarks[<?= $sid ?>]" placeholder="Optional note" />
+                      <form
+                        action="upload_excuse.php"
+                        method="POST"
+                        enctype="multipart/form-data"
+                        class="upload-inline-form"
+                      >
+                        <input type="hidden" name="attendance_id" value="<?= (int) $row['id'] ?>" />
+                        <input
+                          type="file"
+                          name="proof_file"
+                          accept=".pdf,.jpg,.jpeg,.png,.webp"
+                          required
+                        />
+                        <button type="submit"><?= $hasProof ? 'Replace' : 'Upload' ?></button>
+                      </form>
                     </td>
                   </tr>
                 <?php endforeach; ?>
               <?php endif; ?>
             </tbody>
           </table>
-
-          <p class="form-submit">
-            <button type="submit" <?= empty($students) ? 'disabled' : '' ?>>Save Attendance</button>
-          </p>
-        </form>
+        </div>
       </section>
 
     <?php elseif ($view === 'records'): ?>
-      <section aria-labelledby="records-heading">
-        <h2 id="records-heading">Attendance Records</h2>
+      <?php
+        $totalForPie = max(0, (int) $counts['total']);
+        $presentCount = (int) $counts['Present'];
+        $lateCount    = (int) $counts['Late'];
+        $absentCount  = (int) $counts['Absent'];
+        $excusedCount = (int) $counts['Excused'];
 
-        <form id="filter-form" action="index.php" method="GET" class="filters">
+        if ($totalForPie > 0) {
+            $pPresent = ($presentCount / $totalForPie) * 100;
+            $pLate    = ($lateCount / $totalForPie) * 100;
+            $pAbsent  = ($absentCount / $totalForPie) * 100;
+            $pExcused = ($excusedCount / $totalForPie) * 100;
+
+            $stop1 = round($pPresent, 2);
+            $stop2 = round($stop1 + $pLate, 2);
+            $stop3 = round($stop2 + $pAbsent, 2);
+
+            $pieGradient = sprintf(
+                'conic-gradient(#22c55e 0%% %s%%, #eab308 %s%% %s%%, #ef4444 %s%% %s%%, #3b82f6 %s%% 100%%)',
+                $stop1,
+                $stop1,
+                $stop2,
+                $stop2,
+                $stop3,
+                $stop3
+            );
+        } else {
+            $pieGradient = 'conic-gradient(#e2e8f0 0% 100%)';
+        }
+      ?>
+      <section aria-labelledby="records-heading" class="panel-card">
+        <h2 id="records-heading" class="section-title">Attendance Records</h2>
+
+        <form id="filter-form" action="index.php" method="GET" class="sub-card filter-toolbar">
           <input type="hidden" name="view" value="records" />
 
-          <div>
-            <label for="filter_date">Filter by Date</label>
-            <input
-              type="date"
-              id="filter_date"
-              name="date"
-              value="<?= htmlspecialchars($filterDate) ?>"
-            />
+          <div class="filter-inputs">
+            <div class="field-group">
+              <label for="filter_date">Filter by Date</label>
+              <input
+                type="date"
+                id="filter_date"
+                name="date"
+                value="<?= htmlspecialchars($filterDate) ?>"
+              />
+            </div>
+
+            <div class="field-group">
+              <label for="filter_class">Filter by Class</label>
+              <select id="filter_class" name="class_id">
+                <option value="">All Classes</option>
+                <?php foreach ($classes as $class): ?>
+                  <option
+                    value="<?= (int) $class['id'] ?>"
+                    data-class-label="<?= htmlspecialchars($class['class_name']) ?>"
+                    <?= (int) $class['id'] === $filterClassId ? 'selected' : '' ?>
+                  >
+                    <?= htmlspecialchars($class['class_name']) ?>
+                  </option>
+                <?php endforeach; ?>
+              </select>
+            </div>
+
+            <div class="field-group">
+              <label for="filter_status">Status Filter</label>
+              <select id="filter_status" name="status">
+                <option value="" <?= $filterStatus === '' ? 'selected' : '' ?>>All Statuses</option>
+                <option value="absents_lates" <?= $filterStatus === 'absents_lates' ? 'selected' : '' ?>>All Absents, Lates &amp; Excused</option>
+                <option value="Absent" <?= $filterStatus === 'Absent' ? 'selected' : '' ?>>Absent Only</option>
+                <option value="Late" <?= $filterStatus === 'Late' ? 'selected' : '' ?>>Late Only</option>
+                <option value="Excused" <?= $filterStatus === 'Excused' ? 'selected' : '' ?>>Excused Only</option>
+                <option value="Present" <?= $filterStatus === 'Present' ? 'selected' : '' ?>>Present Only</option>
+              </select>
+            </div>
           </div>
 
-          <div>
-            <label for="filter_class">Filter by Class</label>
-            <select id="filter_class" name="class_id">
-              <option value="">All Classes</option>
-              <?php foreach ($classes as $class): ?>
-                <option
-                  value="<?= (int) $class['id'] ?>"
-                  data-class-label="<?= htmlspecialchars($class['class_name']) ?>"
-                  <?= (int) $class['id'] === $filterClassId ? 'selected' : '' ?>
-                >
-                  <?= htmlspecialchars($class['class_name']) ?>
-                </option>
-              <?php endforeach; ?>
-            </select>
-          </div>
-
-          <div class="bulk-actions">
+          <div class="stack-buttons">
             <button type="submit">Filter</button>
             <a class="btn-link" href="index.php?view=records">Reset</a>
           </div>
         </form>
 
-        <table>
-          <thead>
-            <tr>
-              <th>Date</th>
-              <th>Class</th>
-              <th>Student Name</th>
-              <th>Status</th>
-              <th>Remarks</th>
-            </tr>
-          </thead>
-          <tbody id="records-tbody">
-            <?php if (empty($records)): ?>
-              <tr>
-                <td colspan="5">No attendance records found.</td>
-              </tr>
-            <?php else: ?>
-              <?php foreach ($records as $row): ?>
-                <?php
-                  $badgeClass = statusBadgeClass($row['status']);
-                  $remarksText = ($row['remarks'] !== null && $row['remarks'] !== '')
-                      ? htmlspecialchars($row['remarks'])
-                      : '—';
-                ?>
-                <tr
-                  data-date="<?= htmlspecialchars($row['attendance_date']) ?>"
-                  data-class="<?= htmlspecialchars($row['class_name']) ?>"
-                >
-                  <td><?= htmlspecialchars($row['attendance_date']) ?></td>
-                  <td><?= htmlspecialchars($row['class_name']) ?></td>
-                  <td><?= htmlspecialchars($row['full_name']) ?></td>
-                  <td><span class="badge <?= $badgeClass ?>"><?= htmlspecialchars($row['status']) ?></span></td>
-                  <td><?= $remarksText ?></td>
+        <div class="records-workspace">
+          <div class="table-card records-table-pane">
+            <table class="clean-table">
+              <thead>
+                <tr>
+                  <th>DATE</th>
+                  <th>CLASS</th>
+                  <th>STUDENT NAME</th>
+                  <th>STATUS</th>
+                  <th>REMARKS</th>
+                  <th>PROOF</th>
                 </tr>
-              <?php endforeach; ?>
-            <?php endif; ?>
-          </tbody>
-        </table>
+              </thead>
+              <tbody id="records-tbody">
+                <?php if (empty($records)): ?>
+                  <tr>
+                    <td colspan="6">No attendance records found.</td>
+                  </tr>
+                <?php else: ?>
+                  <?php foreach ($records as $row): ?>
+                    <?php
+                      $badgeClass = statusBadgeClass($row['status']);
+                      $remarksText = ($row['remarks'] !== null && $row['remarks'] !== '')
+                          ? htmlspecialchars($row['remarks'])
+                          : '—';
+                    ?>
+                    <tr
+                      data-date="<?= htmlspecialchars($row['attendance_date']) ?>"
+                      data-class="<?= htmlspecialchars($row['class_name']) ?>"
+                      data-status="<?= htmlspecialchars($row['status']) ?>"
+                    >
+                      <td><?= htmlspecialchars($row['attendance_date']) ?></td>
+                      <td><?= htmlspecialchars($row['class_name']) ?></td>
+                      <td><?= htmlspecialchars($row['full_name']) ?></td>
+                      <td><span class="badge <?= $badgeClass ?>"><?= htmlspecialchars($row['status']) ?></span></td>
+                      <td><?= $remarksText ?></td>
+                      <td>
+                        <?php if (!empty($row['proof_file'])): ?>
+                          <a
+                            class="proof-link"
+                            href="uploads/<?= rawurlencode($row['proof_file']) ?>"
+                            target="_blank"
+                            rel="noopener"
+                          >View</a>
+                        <?php elseif ($row['status'] === 'Excused'): ?>
+                          <a class="proof-link" href="index.php?view=excused">Attach</a>
+                        <?php else: ?>
+                          —
+                        <?php endif; ?>
+                      </td>
+                    </tr>
+                  <?php endforeach; ?>
+                <?php endif; ?>
+              </tbody>
+            </table>
+          </div>
+
+          <aside class="sidebar-summary-card" aria-label="Attendance Summary and Chart">
+            <h3 class="sidebar-summary-title">Summary</h3>
+
+            <div class="vertical-stats">
+              <div class="vertical-stat-row row-neutral">
+                <span class="vertical-stat-label">TOTAL LOGS</span>
+                <strong class="vertical-stat-value"><?= $totalForPie ?></strong>
+              </div>
+              <div class="vertical-stat-row row-present">
+                <span class="vertical-stat-label">PRESENT</span>
+                <strong class="vertical-stat-value"><?= $presentCount ?></strong>
+              </div>
+              <div class="vertical-stat-row row-late">
+                <span class="vertical-stat-label">LATE</span>
+                <strong class="vertical-stat-value"><?= $lateCount ?></strong>
+              </div>
+              <div class="vertical-stat-row row-absent">
+                <span class="vertical-stat-label">ABSENT</span>
+                <strong class="vertical-stat-value"><?= $absentCount ?></strong>
+              </div>
+              <div class="vertical-stat-row row-excused">
+                <span class="vertical-stat-label">EXCUSED</span>
+                <strong class="vertical-stat-value"><?= $excusedCount ?></strong>
+              </div>
+            </div>
+
+            <div class="pie-section">
+              <h4 class="pie-heading">Status Breakdown</h4>
+              <div class="pie-chart-wrap">
+                <div
+                  class="pie-chart"
+                  style="background: <?= htmlspecialchars($pieGradient) ?>;"
+                  role="img"
+                  aria-label="Pie graph showing <?= $presentCount ?> Present, <?= $lateCount ?> Late, <?= $absentCount ?> Absent, and <?= $excusedCount ?> Excused"
+                ></div>
+              </div>
+
+              <ul class="pie-legend">
+                <li><span class="legend-dot dot-present"></span> Present (<?= $presentCount ?>)</li>
+                <li><span class="legend-dot dot-late"></span> Late (<?= $lateCount ?>)</li>
+                <li><span class="legend-dot dot-absent"></span> Absent (<?= $absentCount ?>)</li>
+                <li><span class="legend-dot dot-excused"></span> Excused (<?= $excusedCount ?>)</li>
+              </ul>
+            </div>
+          </aside>
+        </div>
       </section>
     <?php endif; ?>
   </main>
 
-  <script src="js/app.js" defer></script>
+  <script src="js/app.js?v=4" defer></script>
 </body>
 </html>
