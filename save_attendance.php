@@ -44,8 +44,8 @@ try {
         ]);
     }
     $pdo->commit();
-    header('Location: index.php?saved=1');
-    exit;
+    header('Location: index.php?view=mark&form_class_id=' . $classId . '&saved=1');
+    ;
 } catch (Throwable $e) {
     $pdo->rollBack();
     exit('Failed to save attendance: ' . htmlspecialchars($e->getMessage()));
