@@ -79,3 +79,34 @@ document.addEventListener("DOMContentLoaded", () => {
     });
   });
 });
+function isWeekdayDateString(value) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return true;
+  const [y, m, d] = value.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  const day = dt.getUTCDay(); // 0 = Sun, 6 = Sat
+  return day !== 0 && day !== 6;
+}
+
+function enforceWeekdayInput(input) {
+  if (!input) return;
+
+  input.addEventListener('change', () => {
+    if (!input.value) return;
+    if (!isWeekdayDateString(input.value)) {
+      const [y, m, d] = input.value.split('-').map(Number);
+      const dt = new Date(Date.UTC(y, m - 1, d));
+      // Snap Saturday (+2) or Sunday (+1) to Monday
+      const shift = dt.getUTCDay() === 6 ? 2 : 1;
+      dt.setUTCDate(dt.getUTCDate() + shift);
+      input.value = dt.toISOString().slice(0, 10);
+      alert('Only weekdays (Monday–Friday) are allowed. Moved to the next Monday.');
+    }
+  });
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+  enforceWeekdayInput(document.getElementById('attendance_date'));
+  enforceWeekdayInput(document.getElementById('filter_date'));
+  enforceWeekdayInput(document.getElementById('excused_date'));
+  enforceWeekdayInput(document.getElementById('warnings_date'));
+});

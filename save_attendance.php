@@ -24,6 +24,12 @@ if ($rawDate === '' || !preg_match('/^\d{4}-\d{2}-\d{2}$/', $rawDate)) {$errors[
 } else {
     $parts = explode('-',$rawDate);
     if (!checkdate((int) $parts[1], (int)$parts[2], (int) $parts[0])) {$errors[] = 'The selected attendance date is not a valid calendar date.';
+    }else {
+        $ts = strtotime($rawDate);
+        $dayOfWeek = (int) date('N', $ts); // 1 = Mon ... 5 = Fri, 6 = Sat, 7 = Sun
+        if ($dayOfWeek > 5) {
+            $errors[] = 'Attendance can only be recorded on weekdays (Monday–Friday).';
+        }
     }
 }
 

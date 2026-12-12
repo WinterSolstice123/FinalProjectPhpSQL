@@ -87,7 +87,98 @@ function verifyAttendanceSchema(PDO $pdo): array {
         'warnings' => $warnings,
     ];
 }
+function findThreeWeekAbsenceWarnings(PDO $pdo, string $filterDate = '', int $filterClassId = 0): array {
+    $sql = "SELECT
+              a.id,
+              a.student_id,
+              a.class_id,
+              a.attendance_date,
+              a.status,
+              s.student_code,
+              s.full_name,
+              c.class_name
+            FROM attendance a
+            INNER JOIN students s ON a.student_id = s.id
+            INNER JOIN classes c ON a.class_id = c.id
+            WHERE 1=1";
+    $params = [];
 
+    if ($filterClassId > 0) {
+        $sql .= " AND a.class_id = :class_id";
+        $params[':class_id'] = $filterClassId;
+    }
+
+    if ($filterDate !== '') {
+        $sql .= " AND a.attendance_date BETWEEN DATE_SUB(:ref_date_start, INTERVAL 21 DAY) AND :ref_date_end";
+        $params[':ref_date_start'] = $filterDate;
+        $params[':ref_date_end']   = $filterDate;
+    } else {
+        // Last 21 days up to the latest recorded date (or today, whichever is later)
+        $sql .= " AND a.attendance_date >= DATE_SUB(GREATEST(CURDATE(), COALESCE((SELECT MAX(attendance_date) FROM attendance), CURDATE())), INTERVAL 21 DAY)";
+    }
+
+    $sql .= " ORDER BY a.student_id ASC, a.attendance_date ASC, a.id ASC";
+
+    $stmt = $pdo->prepare($sql);
+    $stmt->execute($params);
+    $rows = $stmt->fetchAll();
+
+    $byStudent = [];
+    foreach ($rows as $row) {
+        $sid = (int) $row['student_id'];
+        $byStudent[$sid]['student_code'] = $row['student_code'];
+        $byStudent[$sid]['full_name']    = $row['full_name'];
+        $byStudent[$sid]['class_name']   = $row['class_name'];
+        $byStudent[$sid]['logs'][]       = $row;
+    }
+
+    $warnings = [];
+
+    foreach ($byStudent as $sid => $info) {
+        $streakDates = [];
+        $streakStartTs = null;
+
+        foreach ($info['logs'] as $log) {
+            $status = strtolower(trim((string) $log['status']));
+            $logTs = strtotime($log['attendance_date']);
+
+            if ($status === 'absent') {
+                if (empty($streakDates)) {
+                    $streakDates = [$log['attendance_date']];
+                    $streakStartTs = $logTs;
+                } else {
+                    $daysSpan = ($logTs - $streakStartTs) / 86400;
+                    if ($daysSpan <= 21) {
+                        $streakDates[] = $log['attendance_date'];
+                    } else {
+                        $streakDates = [$log['attendance_date']];
+                        $streakStartTs = $logTs;
+                    }
+                }
+            } else {
+                // Any non-absent record (Present, Late, Excused) resets the consecutive absence streak
+                $streakDates = [];
+                $streakStartTs = null;
+            }
+        }
+
+        $streakCount = count($streakDates);
+        if ($streakCount >= 2) {
+            $warnings[] = [
+                'student_id'   => $sid,
+                'student_code' => $info['student_code'],
+                'full_name'    => $info['full_name'],
+                'class_name'   => $info['class_name'],
+                'count'        => $streakCount,
+                'level'        => $streakCount >= 3 ? 'Reached (3+)' : 'Near Limit (2)',
+                'dates'        => $streakDates,
+            ];
+        }
+    }
+
+    usort($warnings, fn($a, $b) => $b['count'] <=> $a['count']);
+    return $warnings;
+}
 $schemaCheck = verifyAttendanceSchema($pdo);
 
 $errorNotice = $_SESSION['attendance_error'] ?? '';
@@ -96,7 +187,7 @@ unset($_SESSION['attendance_error']);
 $savedCount = (int) ($_SESSION['attendance_saved_count'] ?? 0);
 unset($_SESSION['attendance_saved_count']);
 
-$allowedViews = ['home', 'mark', 'records', 'excused'];
+$allowedViews = ['home', 'mark', 'excused', 'records', 'warnings'];
 $view = isset($_GET['view']) && in_array($_GET['view'], $allowedViews, true)
     ? $_GET['view']
     : 'home';
@@ -246,6 +337,10 @@ function statusBadgeClass(string $status): string {
         default   => 'badge-present',
     };
 }
+$absenceWarnings = [];
+if ($view === 'warnings' && $schemaCheck['ok']) {
+    $absenceWarnings = findThreeWeekAbsenceWarnings($pdo, $filterDate, $filterClassId);
+}
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -276,6 +371,10 @@ function statusBadgeClass(string $status): string {
           href="index.php?view=excused"
           class="nav-btn <?= $view === 'excused' ? 'active' : '' ?>"
         >Excused Absences</a>
+        <a
+          href="index.php?view=warnings"
+          class="nav-btn <?= $view === 'warnings' ? 'active' : '' ?>"
+          >Warnings</a>
         <a
           href="index.php?view=records"
           class="nav-btn <?= $view === 'records' ? 'active' : '' ?>"
@@ -709,7 +808,91 @@ function statusBadgeClass(string $status): string {
           </aside>
         </div>
       </section>
+
+    <?php elseif ($view === 'warnings'): ?>
+      <section aria-labelledby="warnings-heading" class="panel-card">
+        <h2 id="warnings-heading" class="section-title">Absence Warnings (3-Week Window)</h2>
+        <p class="section-subtitle">
+          Highlights students with <strong>2 consecutive absences</strong> (near limit) or <strong>3+ consecutive absences</strong> (at limit) within a 3-week (21-day) period.
+        </p>
+
+        <form action="index.php" method="GET" class="sub-card filter-toolbar">
+          <input type="hidden" name="view" value="warnings" />
+
+          <div class="filter-inputs">
+            <div class="field-group">
+              <label for="warnings_date">3-Week Window Ending Date</label>
+              <input
+                type="date"
+                id="warnings_date"
+                name="date"
+                value="<?= htmlspecialchars($filterDate) ?>"
+              />
+            </div>
+
+            <div class="field-group">
+              <label for="warnings_class">Filter by Class</label>
+              <select id="warnings_class" name="class_id">
+                <option value="">All Classes</option>
+                <?php foreach ($classes as $class): ?>
+                  <option
+                    value="<?= (int) $class['id'] ?>"
+                    <?= (int) $class['id'] === $filterClassId ? 'selected' : '' ?>
+                  >
+                    <?= htmlspecialchars($class['class_name']) ?>
+                  </option>
+                <?php endforeach; ?>
+              </select>
+            </div>
+          </div>
+
+          <div class="stack-buttons">
+            <button type="submit">Filter</button>
+            <a class="btn-link" href="index.php?view=warnings">Reset</a>
+          </div>
+        </form>
+
+        <div class="table-card">
+          <table class="clean-table">
+            <thead>
+              <tr>
+                <th>STUDENT ID</th>
+                <th>STUDENT NAME</th>
+                <th>CLASS</th>
+                <th>CONSECUTIVE ABSENCES</th>
+                <th>ABSENT DATES (3 WKS)</th>
+                <th>STATUS</th>
+              </tr>
+            </thead>
+            <tbody>
+              <?php if (empty($absenceWarnings)): ?>
+                <tr>
+                  <td colspan="6">No students are currently near or at 3 consecutive absences within the 3-week window.</td>
+                </tr>
+              <?php else: ?>
+                <?php foreach ($absenceWarnings as $w): ?>
+                  <?php $isCritical = $w['count'] >= 3; ?>
+                  <tr>
+                    <td><?= htmlspecialchars($w['student_code']) ?></td>
+                    <td><strong><?= htmlspecialchars($w['full_name']) ?></strong></td>
+                    <td><?= htmlspecialchars($w['class_name']) ?></td>
+                    <td><strong><?= (int) $w['count'] ?></strong> / 3</td>
+                    <td><?= htmlspecialchars(implode(', ', $w['dates'])) ?></td>
+                    <td>
+                      <span class="badge <?= $isCritical ? 'badge-absent' : 'badge-late' ?>">
+                        <?= htmlspecialchars($w['level']) ?>
+                      </span>
+                    </td>
+                  </tr>
+                <?php endforeach; ?>
+              <?php endif; ?>
+            </tbody>
+          </table>
+        </div>
+      </section>  
     <?php endif; ?>
+
+    
   </main>
 
   <script src="js/app.js?v=4" defer></script>
