@@ -187,7 +187,7 @@ unset($_SESSION['attendance_error']);
 $savedCount = (int) ($_SESSION['attendance_saved_count'] ?? 0);
 unset($_SESSION['attendance_saved_count']);
 
-$allowedViews = ['home', 'mark', 'excused', 'records', 'warnings'];
+$allowedViews = ['home', 'mark', 'excused', 'records', 'warnings', 'manage'];
 $view = isset($_GET['view']) && in_array($_GET['view'], $allowedViews, true)
     ? $_GET['view']
     : 'home';
@@ -318,11 +318,41 @@ if ($view === 'excused' && $schemaCheck['ok']) {
 }
 
 $summary = ['classes' => count($classes), 'students' => 0, 'today_logs' => 0, 'excused_total' => 0];
-if ($view === 'home') {
-    $summary['students'] = (int) $pdo->query("SELECT COUNT(*) FROM students")->fetchColumn();
-    if ($schemaCheck['ok']) {
+$crudNotice = $_SESSION['crud_notice'] ?? null;
+unset($_SESSION['crud_notice']);
+
+$manageTab = isset($_GET['manage_tab']) && in_array($_GET['manage_tab'], ['classes', 'students', 'attendance'], true)
+    ? $_GET['manage_tab']
+    : 'classes';
+
+$homeStudents = [];
+$homeAttendance = [];
+$summary = ['classes' => count($classes), 'students' => 0, 'today_logs' => 0, 'excused_total' => 0];
+
+if (($view === 'home' || $view === 'manage') && $schemaCheck['ok']) {
+    if ($view === 'home') {
+        $summary['students'] = (int) $pdo->query("SELECT COUNT(*) FROM students")->fetchColumn();
         $summary['today_logs'] = (int) $pdo->query("SELECT COUNT(*) FROM attendance WHERE attendance_date = CURDATE()")->fetchColumn();
         $summary['excused_total'] = (int) $pdo->query("SELECT COUNT(*) FROM attendance WHERE status = 'Excused'")->fetchColumn();
+    }
+
+    if ($view === 'manage') {
+        $homeStudents = $pdo->query(
+            "SELECT s.id, s.class_id, s.student_code, s.full_name, c.class_name
+             FROM students s
+             INNER JOIN classes c ON s.class_id = c.id
+             ORDER BY c.class_name ASC, s.full_name ASC"
+        )->fetchAll();
+
+        $homeAttendance = $pdo->query(
+            "SELECT a.id, a.student_id, a.class_id, a.attendance_date, a.status, a.remarks,
+                    s.student_code, s.full_name, c.class_name
+             FROM attendance a
+             INNER JOIN students s ON a.student_id = s.id
+             INNER JOIN classes c ON a.class_id = c.id
+             ORDER BY a.attendance_date DESC, a.id DESC
+             LIMIT 30"
+        )->fetchAll();
     }
 }
 
@@ -364,6 +394,10 @@ if ($view === 'warnings' && $schemaCheck['ok']) {
           class="nav-btn <?= $view === 'home' ? 'active' : '' ?>"
         >Home</a>
         <a
+          href="index.php?view=manage"
+          class="nav-btn <?= $view === 'manage' ? 'active' : '' ?>"
+        >Manage Data</a>
+        <a
           href="index.php?view=mark<?= $selectedFormClassId > 0 ? '&form_class_id=' . $selectedFormClassId : '' ?>"
           class="nav-btn <?= $view === 'mark' ? 'active' : '' ?>"
         >Mark Attendance</a>
@@ -400,29 +434,545 @@ if ($view === 'warnings' && $schemaCheck['ok']) {
         </p>
 
         <div class="stats-grid">
-          <div class="stat-card">
+          <a class="stat-card stat-link" href="index.php?view=manage&manage_tab=classes">
             <span class="stat-label">CLASSES</span>
             <strong class="stat-value"><?= $summary['classes'] ?></strong>
-          </div>
-          <div class="stat-card">
+          </a>
+          <a class="stat-card stat-link" href="index.php?view=manage&manage_tab=students">
             <span class="stat-label">TOTAL STUDENTS</span>
             <strong class="stat-value"><?= $summary['students'] ?></strong>
-          </div>
-          <div class="stat-card">
+          </a>
+          <a class="stat-card stat-link" href="index.php?view=records">
             <span class="stat-label">LOGS MARKED TODAY</span>
             <strong class="stat-value"><?= $summary['today_logs'] ?></strong>
-          </div>
-          <div class="stat-card">
+          </a>
+          <a class="stat-card stat-link" href="index.php?view=excused">
             <span class="stat-label">EXCUSED ABSENCES</span>
             <strong class="stat-value"><?= $summary['excused_total'] ?></strong>
-          </div>
+          </a>
         </div>
 
         <div class="bulk-actions home-actions">
           <a class="btn-link btn-primary btn-lg" href="index.php?view=mark">Mark Attendance</a>
-          <a class="btn-link btn-lg" href="index.php?view=excused">Excused Absences</a>
-          <a class="btn-link btn-lg" href="index.php?view=records">Attendance Records</a>
+          <a class="btn-link btn-lg" href="index.php?view=manage&manage_tab=classes">Manage Classes</a>
+          <a class="btn-link btn-lg" href="index.php?view=manage&manage_tab=students">Manage Students</a>
+          <a class="btn-link btn-lg" href="index.php?view=manage&manage_tab=attendance">Manage Attendance</a>
         </div>
+      </section>
+
+     <section id="manage-data-card" aria-labelledby="manage-data-heading" class="panel-card" style="margin-top: 1.5rem;">
+        <div class="manage-header">
+          <div>
+            <h2 id="manage-data-heading" class="section-title">Quick Data Management (Create, Update, Delete)</h2>
+            <p class="section-subtitle">Select a category below to open the Manage Data tab.</p>
+          </div>
+
+          <div class="manage-tabs" role="tablist" aria-label="Manage Data Tabs">
+            <a href="index.php?view=manage&manage_tab=classes" class="nav-btn">Classes</a>
+            <a href="index.php?view=manage&manage_tab=students" class="nav-btn">Students</a>
+            <a href="index.php?view=manage&manage_tab=attendance" class="nav-btn">Attendance</a>
+          </div>
+        </div>
+      </section>
+
+        <?php elseif ($view === 'manage'): ?>
+      <section id="manage-data-card" aria-labelledby="manage-data-heading" class="panel-card">
+        <div class="manage-header">
+          <div>
+            <h2 id="manage-data-heading" class="section-title">Manage Classes, Students &amp; Attendance</h2>
+            <p class="section-subtitle">Create, update, or delete records across classes, students, and attendance logs.</p>
+          </div>
+
+          <div class="manage-tabs" role="tablist" aria-label="Manage Data Tabs">
+            <a href="index.php?view=manage&manage_tab=classes" class="nav-btn <?= ($view === 'manage' && $manageTab === 'classes') ? 'active' : '' ?>">Classes</a>
+            <a href="index.php?view=manage&manage_tab=students" class="nav-btn <?= ($view === 'manage' && $manageTab === 'students') ? 'active' : '' ?>">Students</a>
+            <a href="index.php?view=manage&manage_tab=attendance" class="nav-btn <?= ($view === 'manage' && $manageTab === 'attendance') ? 'active' : '' ?>">Attendance</a>
+          </div>
+        </div>
+
+        <?php if (!empty($crudNotice)): ?>
+          <p class="notice <?= $crudNotice['type'] === 'error' ? 'notice-error' : '' ?>" role="status">
+            <strong><?= htmlspecialchars($crudNotice['text']) ?></strong>
+          </p>
+        <?php endif; ?>
+
+        <?php if ($manageTab === 'classes'): ?>
+          <form action="manage_crud.php" method="POST" class="sub-card crud-create-bar">
+            <input type="hidden" name="entity" value="classes" />
+            <input type="hidden" name="action" value="create" />
+            <input type="hidden" name="return_view" value="manage" />
+            <div class="field-group" style="flex: 1;">
+              <label for="new_class_name">New Class Name</label>
+              <input type="text" id="new_class_name" name="class_name" placeholder="e.g., BSCOS 301 B" required />
+            </div>
+            <button type="submit">Add Class</button>
+          </form>
+
+          <div class="table-card">
+            <table class="clean-table">
+              <thead>
+                <tr>
+                  <th>ID</th>
+                  <th>CLASS NAME</th>
+                  <th>ACTIONS</th>
+                </tr>
+              </thead>
+              <tbody>
+                <?php if (empty($classes)): ?>
+                  <tr><td colspan="3">No classes found.</td></tr>
+                <?php else: ?>
+                  <?php foreach ($classes as $c): ?>
+                    <?php $cid = (int) $c['id']; ?>
+                    <tr>
+                      <td><?= $cid ?></td>
+                      <td>
+                        <form id="update-class-<?= $cid ?>" action="manage_crud.php" method="POST" class="crud-inline-form">
+                          <input type="hidden" name="entity" value="classes" />
+                          <input type="hidden" name="action" value="update" />
+                          <input type="hidden" name="return_view" value="manage" />
+                          <input type="hidden" name="id" value="<?= $cid ?>" />
+                          <input type="text" name="class_name" value="<?= htmlspecialchars($c['class_name']) ?>" required />
+                        </form>
+                      </td>
+                      <td class="crud-actions-cell">
+                        <button type="submit" form="update-class-<?= $cid ?>">Update</button>
+                        <form action="manage_crud.php" method="POST" onsubmit="return confirm('Delete this class?');">
+                          <input type="hidden" name="entity" value="classes" />
+                          <input type="hidden" name="action" value="delete" />
+                          <input type="hidden" name="return_view" value="manage" />
+                          <input type="hidden" name="id" value="<?= $cid ?>" />
+                          <button type="submit" class="btn-danger">Delete</button>
+                        </form>
+                      </td>
+                    </tr>
+                  <?php endforeach; ?>
+                <?php endif; ?>
+              </tbody>
+            </table>
+          </div>
+
+        <?php elseif ($manageTab === 'students'): ?>
+          <form action="manage_crud.php" method="POST" class="sub-card crud-create-bar">
+            <input type="hidden" name="entity" value="students" />
+            <input type="hidden" name="action" value="create" />
+            <input type="hidden" name="return_view" value="manage" />
+
+            <div class="field-group">
+              <label for="new_student_class">Class</label>
+              <select id="new_student_class" name="class_id" required>
+                <?php foreach ($classes as $c): ?>
+                  <option value="<?= (int) $c['id'] ?>"><?= htmlspecialchars($c['class_name']) ?></option>
+                <?php endforeach; ?>
+              </select>
+            </div>
+
+            <div class="field-group">
+              <label for="new_student_code">Student ID</label>
+              <input type="text" id="new_student_code" name="student_code" placeholder="202410450" required />
+            </div>
+
+            <div class="field-group" style="flex: 1;">
+              <label for="new_student_name">Full Name</label>
+              <input type="text" id="new_student_name" name="full_name" placeholder="DELA CRUZ, Juan Santos" required />
+            </div>
+
+            <button type="submit">Add Student</button>
+          </form>
+
+          <div class="table-card">
+            <table class="clean-table">
+              <thead>
+                <tr>
+                  <th>CLASS</th>
+                  <th>STUDENT ID</th>
+                  <th>FULL NAME</th>
+                  <th>ACTIONS</th>
+                </tr>
+              </thead>
+              <tbody>
+                <?php if (empty($homeStudents)): ?>
+                  <tr><td colspan="4">No students found.</td></tr>
+                <?php else: ?>
+                  <?php foreach ($homeStudents as $s): ?>
+                    <?php $sid = (int) $s['id']; ?>
+                    <tr>
+                      <td>
+                        <select form="update-student-<?= $sid ?>" name="class_id" required>
+                          <?php foreach ($classes as $c): ?>
+                            <option value="<?= (int) $c['id'] ?>" <?= (int) $c['id'] === (int) $s['class_id'] ? 'selected' : '' ?>>
+                              <?= htmlspecialchars($c['class_name']) ?>
+                            </option>
+                          <?php endforeach; ?>
+                        </select>
+                      </td>
+                      <td>
+                        <input form="update-student-<?= $sid ?>" type="text" name="student_code" value="<?= htmlspecialchars($s['student_code']) ?>" required />
+                      </td>
+                      <td>
+                        <input form="update-student-<?= $sid ?>" type="text" name="full_name" value="<?= htmlspecialchars($s['full_name']) ?>" required />
+                      </td>
+                      <td class="crud-actions-cell">
+                        <form id="update-student-<?= $sid ?>" action="manage_crud.php" method="POST" style="display:inline;">
+                          <input type="hidden" name="entity" value="students" />
+                          <input type="hidden" name="action" value="update" />
+                          <input type="hidden" name="return_view" value="manage" />
+                          <input type="hidden" name="id" value="<?= $sid ?>" />
+                          <button type="submit">Update</button>
+                        </form>
+                        <form action="manage_crud.php" method="POST" onsubmit="return confirm('Delete this student?');">
+                          <input type="hidden" name="entity" value="students" />
+                          <input type="hidden" name="action" value="delete" />
+                          <input type="hidden" name="return_view" value="manage" />
+                          <input type="hidden" name="id" value="<?= $sid ?>" />
+                          <button type="submit" class="btn-danger">Delete</button>
+                        </form>
+                      </td>
+                    </tr>
+                  <?php endforeach; ?>
+                <?php endif; ?>
+              </tbody>
+            </table>
+          </div>
+
+        <?php elseif ($manageTab === 'attendance'): ?>
+          <form action="manage_crud.php" method="POST" class="sub-card crud-create-bar">
+            <input type="hidden" name="entity" value="attendance" />
+            <input type="hidden" name="action" value="create" />
+            <input type="hidden" name="return_view" value="manage" />
+
+            <div class="field-group" style="flex: 1;">
+              <label for="new_att_student">Student</label>
+              <select id="new_att_student" name="student_id" required>
+                <?php foreach ($homeStudents as $s): ?>
+                  <option value="<?= (int) $s['id'] ?>">
+                    <?= htmlspecialchars($s['full_name'] . ' (' . $s['class_name'] . ')') ?>
+                  </option>
+                <?php endforeach; ?>
+              </select>
+            </div>
+
+            <div class="field-group">
+              <label for="new_att_date">Date (Weekday)</label>
+              <input type="date" id="new_att_date" name="attendance_date" required />
+            </div>
+
+            <div class="field-group">
+              <label for="new_att_status">Status</label>
+              <select id="new_att_status" name="status" required>
+                <option value="Present">Present</option>
+                <option value="Absent">Absent</option>
+                <option value="Late">Late</option>
+                <option value="Excused">Excused</option>
+              </select>
+            </div>
+
+            <div class="field-group">
+              <label for="new_att_remarks">Remarks</label>
+              <input type="text" id="new_att_remarks" name="remarks" placeholder="Optional note" />
+            </div>
+
+            <button type="submit">Add Log</button>
+          </form>
+
+          <div class="table-card">
+            <table class="clean-table">
+              <thead>
+                <tr>
+                  <th>STUDENT</th>
+                  <th>DATE</th>
+                  <th>STATUS</th>
+                  <th>REMARKS</th>
+                  <th>ACTIONS</th>
+                </tr>
+              </thead>
+              <tbody>
+                <?php if (empty($homeAttendance)): ?>
+                  <tr><td colspan="5">No attendance logs found.</td></tr>
+                <?php else: ?>
+                  <?php foreach ($homeAttendance as $a): ?>
+                    <?php $aid = (int) $a['id']; ?>
+                    <tr>
+                      <td>
+                        <strong><?= htmlspecialchars($a['full_name']) ?></strong><br />
+                        <span class="muted-code"><?= htmlspecialchars($a['class_name']) ?></span>
+                      </td>
+                      <td>
+                        <input form="update-att-<?= $aid ?>" type="date" name="attendance_date" value="<?= htmlspecialchars($a['attendance_date']) ?>" required />
+                      </td>
+                      <td>
+                        <select form="update-att-<?= $aid ?>" name="status" required>
+                          <?php foreach (['Present', 'Absent', 'Late', 'Excused'] as $st): ?>
+                            <option value="<?= $st ?>" <?= $a['status'] === $st ? 'selected' : '' ?>><?= $st ?></option>
+                          <?php endforeach; ?>
+                        </select>
+                      </td>
+                      <td>
+                        <input form="update-att-<?= $aid ?>" type="text" name="remarks" value="<?= htmlspecialchars((string) ($a['remarks'] ?? '')) ?>" placeholder="—" />
+                      </td>
+                      <td class="crud-actions-cell">
+                        <form id="update-att-<?= $aid ?>" action="manage_crud.php" method="POST" style="display:inline;">
+                          <input type="hidden" name="entity" value="attendance" />
+                          <input type="hidden" name="action" value="update" />
+                          <input type="hidden" name="return_view" value="manage" />
+                          <input type="hidden" name="id" value="<?= $aid ?>" />
+                          <button type="submit">Update</button>
+                        </form>
+                        <form action="manage_crud.php" method="POST" onsubmit="return confirm('Delete this attendance record?');">
+                          <input type="hidden" name="entity" value="attendance" />
+                          <input type="hidden" name="action" value="delete" />
+                          <input type="hidden" name="return_view" value="manage" />
+                          <input type="hidden" name="id" value="<?= $aid ?>" />
+                          <button type="submit" class="btn-danger">Delete</button>
+                        </form>
+                      </td>
+                    </tr>
+                  <?php endforeach; ?>
+                <?php endif; ?>
+              </tbody>
+            </table>
+          </div>
+        <?php endif; ?>
+      </section>
+
+        <?php if (!empty($crudNotice)): ?>
+          <p class="notice <?= $crudNotice['type'] === 'error' ? 'notice-error' : '' ?>" role="status">
+            <strong><?= htmlspecialchars($crudNotice['text']) ?></strong>
+          </p>
+        <?php endif; ?>
+
+        <?php if ($manageTab === 'classes'): ?>
+          <!-- CREATE CLASS -->
+          <form action="manage_crud.php" method="POST" class="sub-card crud-create-bar">
+            <input type="hidden" name="entity" value="classes" />
+            <input type="hidden" name="action" value="create" />
+            <div class="field-group" style="flex: 1;">
+              <label for="new_class_name">New Class Name</label>
+              <input type="text" id="new_class_name" name="class_name" placeholder="e.g., BSCOS 301 B" required />
+            </div>
+            <button type="submit">Add Class</button>
+          </form>
+
+          <!-- LIST / UPDATE / DELETE CLASSES -->
+          <div class="table-card">
+            <table class="clean-table">
+              <thead>
+                <tr>
+                  <th>ID</th>
+                  <th>CLASS NAME</th>
+                  <th>ACTIONS</th>
+                </tr>
+              </thead>
+              <tbody>
+                <?php if (empty($classes)): ?>
+                  <tr><td colspan="3">No classes found.</td></tr>
+                <?php else: ?>
+                  <?php foreach ($classes as $c): ?>
+                    <?php $cid = (int) $c['id']; ?>
+                    <tr>
+                      <td><?= $cid ?></td>
+                      <td>
+                        <form id="update-class-<?= $cid ?>" action="manage_crud.php" method="POST" class="crud-inline-form">
+                          <input type="hidden" name="entity" value="classes" />
+                          <input type="hidden" name="action" value="update" />
+                          <input type="hidden" name="id" value="<?= $cid ?>" />
+                          <input type="text" name="class_name" value="<?= htmlspecialchars($c['class_name']) ?>" required />
+                        </form>
+                      </td>
+                      <td class="crud-actions-cell">
+                        <button type="submit" form="update-class-<?= $cid ?>">Update</button>
+                        <form action="manage_crud.php" method="POST" onsubmit="return confirm('Delete this class and all its students/attendance?');">
+                          <input type="hidden" name="entity" value="classes" />
+                          <input type="hidden" name="action" value="delete" />
+                          <input type="hidden" name="id" value="<?= $cid ?>" />
+                          <button type="submit" class="btn-danger">Delete</button>
+                        </form>
+                      </td>
+                    </tr>
+                  <?php endforeach; ?>
+                <?php endif; ?>
+              </tbody>
+            </table>
+          </div>
+
+        <?php elseif ($manageTab === 'students'): ?>
+          <!-- CREATE STUDENT -->
+          <form action="manage_crud.php" method="POST" class="sub-card crud-create-bar">
+            <input type="hidden" name="entity" value="students" />
+            <input type="hidden" name="action" value="create" />
+
+            <div class="field-group">
+              <label for="new_student_class">Class</label>
+              <select id="new_student_class" name="class_id" required>
+                <?php foreach ($classes as $c): ?>
+                  <option value="<?= (int) $c['id'] ?>"><?= htmlspecialchars($c['class_name']) ?></option>
+                <?php endforeach; ?>
+              </select>
+            </div>
+
+            <div class="field-group">
+              <label for="new_student_code">Student ID</label>
+              <input type="text" id="new_student_code" name="student_code" placeholder="202410450" required />
+            </div>
+
+            <div class="field-group" style="flex: 1;">
+              <label for="new_student_name">Full Name</label>
+              <input type="text" id="new_student_name" name="full_name" placeholder="DELA CRUZ, Juan Santos" required />
+            </div>
+
+            <button type="submit">Add Student</button>
+          </form>
+
+          <!-- LIST / UPDATE / DELETE STUDENTS -->
+          <div class="table-card">
+            <table class="clean-table">
+              <thead>
+                <tr>
+                  <th>CLASS</th>
+                  <th>STUDENT ID</th>
+                  <th>FULL NAME</th>
+                  <th>ACTIONS</th>
+                </tr>
+              </thead>
+              <tbody>
+                <?php if (empty($homeStudents)): ?>
+                  <tr><td colspan="4">No students found.</td></tr>
+                <?php else: ?>
+                  <?php foreach ($homeStudents as $s): ?>
+                    <?php $sid = (int) $s['id']; ?>
+                    <tr>
+                      <td>
+                        <select form="update-student-<?= $sid ?>" name="class_id" required>
+                          <?php foreach ($classes as $c): ?>
+                            <option value="<?= (int) $c['id'] ?>" <?= (int) $c['id'] === (int) $s['class_id'] ? 'selected' : '' ?>>
+                              <?= htmlspecialchars($c['class_name']) ?>
+                            </option>
+                          <?php endforeach; ?>
+                        </select>
+                      </td>
+                      <td>
+                        <input form="update-student-<?= $sid ?>" type="text" name="student_code" value="<?= htmlspecialchars($s['student_code']) ?>" required />
+                      </td>
+                      <td>
+                        <input form="update-student-<?= $sid ?>" type="text" name="full_name" value="<?= htmlspecialchars($s['full_name']) ?>" required />
+                      </td>
+                      <td class="crud-actions-cell">
+                        <form id="update-student-<?= $sid ?>" action="manage_crud.php" method="POST" style="display:inline;">
+                          <input type="hidden" name="entity" value="students" />
+                          <input type="hidden" name="action" value="update" />
+                          <input type="hidden" name="id" value="<?= $sid ?>" />
+                          <button type="submit">Update</button>
+                        </form>
+                        <form action="manage_crud.php" method="POST" onsubmit="return confirm('Delete this student?');">
+                          <input type="hidden" name="entity" value="students" />
+                          <input type="hidden" name="action" value="delete" />
+                          <input type="hidden" name="id" value="<?= $sid ?>" />
+                          <button type="submit" class="btn-danger">Delete</button>
+                        </form>
+                      </td>
+                    </tr>
+                  <?php endforeach; ?>
+                <?php endif; ?>
+              </tbody>
+            </table>
+          </div>
+
+        <?php elseif ($manageTab === 'attendance'): ?>
+          <!-- CREATE ATTENDANCE LOG -->
+          <form action="manage_crud.php" method="POST" class="sub-card crud-create-bar">
+            <input type="hidden" name="entity" value="attendance" />
+            <input type="hidden" name="action" value="create" />
+
+            <div class="field-group" style="flex: 1;">
+              <label for="new_att_student">Student</label>
+              <select id="new_att_student" name="student_id" required>
+                <?php foreach ($homeStudents as $s): ?>
+                  <option value="<?= (int) $s['id'] ?>">
+                    <?= htmlspecialchars($s['full_name'] . ' (' . $s['class_name'] . ')') ?>
+                  </option>
+                <?php endforeach; ?>
+              </select>
+            </div>
+
+            <div class="field-group">
+              <label for="new_att_date">Date (Weekday)</label>
+              <input type="date" id="new_att_date" name="attendance_date" required />
+            </div>
+
+            <div class="field-group">
+              <label for="new_att_status">Status</label>
+              <select id="new_att_status" name="status" required>
+                <option value="Present">Present</option>
+                <option value="Absent">Absent</option>
+                <option value="Late">Late</option>
+                <option value="Excused">Excused</option>
+              </select>
+            </div>
+
+            <div class="field-group">
+              <label for="new_att_remarks">Remarks</label>
+              <input type="text" id="new_att_remarks" name="remarks" placeholder="Optional note" />
+            </div>
+
+            <button type="submit">Add Log</button>
+          </form>
+
+          <!-- LIST / UPDATE / DELETE ATTENDANCE LOGS -->
+          <div class="table-card">
+            <table class="clean-table">
+              <thead>
+                <tr>
+                  <th>STUDENT</th>
+                  <th>DATE</th>
+                  <th>STATUS</th>
+                  <th>REMARKS</th>
+                  <th>ACTIONS</th>
+                </tr>
+              </thead>
+              <tbody>
+                <?php if (empty($homeAttendance)): ?>
+                  <tr><td colspan="5">No attendance logs found.</td></tr>
+                <?php else: ?>
+                  <?php foreach ($homeAttendance as $a): ?>
+                    <?php $aid = (int) $a['id']; ?>
+                    <tr>
+                      <td>
+                        <strong><?= htmlspecialchars($a['full_name']) ?></strong><br />
+                        <span class="muted-code"><?= htmlspecialchars($a['class_name']) ?></span>
+                      </td>
+                      <td>
+                        <input form="update-att-<?= $aid ?>" type="date" name="attendance_date" value="<?= htmlspecialchars($a['attendance_date']) ?>" required />
+                      </td>
+                      <td>
+                        <select form="update-att-<?= $aid ?>" name="status" required>
+                          <?php foreach (['Present', 'Absent', 'Late', 'Excused'] as $st): ?>
+                            <option value="<?= $st ?>" <?= $a['status'] === $st ? 'selected' : '' ?>><?= $st ?></option>
+                          <?php endforeach; ?>
+                        </select>
+                      </td>
+                      <td>
+                        <input form="update-att-<?= $aid ?>" type="text" name="remarks" value="<?= htmlspecialchars((string) ($a['remarks'] ?? '')) ?>" placeholder="—" />
+                      </td>
+                      <td class="crud-actions-cell">
+                        <form id="update-att-<?= $aid ?>" action="manage_crud.php" method="POST" style="display:inline;">
+                          <input type="hidden" name="entity" value="attendance" />
+                          <input type="hidden" name="action" value="update" />
+                          <input type="hidden" name="id" value="<?= $aid ?>" />
+                          <button type="submit">Update</button>
+                        </form>
+                        <form action="manage_crud.php" method="POST" onsubmit="return confirm('Delete this attendance record?');">
+                          <input type="hidden" name="entity" value="attendance" />
+                          <input type="hidden" name="action" value="delete" />
+                          <input type="hidden" name="id" value="<?= $aid ?>" />
+                          <button type="submit" class="btn-danger">Delete</button>
+                        </form>
+                      </td>
+                    </tr>
+                  <?php endforeach; ?>
+                <?php endif; ?>
+              </tbody>
+            </table>
+          </div>
+        <?php endif; ?>
       </section>
 
     <?php elseif ($view === 'mark'): ?>

@@ -109,4 +109,5 @@ document.addEventListener('DOMContentLoaded', () => {
   enforceWeekdayInput(document.getElementById('filter_date'));
   enforceWeekdayInput(document.getElementById('excused_date'));
   enforceWeekdayInput(document.getElementById('warnings_date'));
+  enforceWeekdayInput(document.getElementById('new_att_date'));
 });
