@@ -2,7 +2,7 @@
 $host = '127.0.0.1';
 $db   = 'attendance_db';
 $user = 'root';
-$pass = ''; // Default XAMPP MySQL root password is blank
+$pass = 'gallaxhar'; // Default XAMPP MySQL root password is blank
 $charset = 'utf8mb4';
 
 $dsn = "mysql:host=$host;dbname=$db;charset=$charset";

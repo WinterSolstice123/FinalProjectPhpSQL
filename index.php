@@ -1,17 +1,23 @@
 <?php
+/**
+ * index.php
+ * Main page for marking daily student attendance, viewing summary counts,
+ * and filtering recorded attendance logs.
+ */
 require 'db.php';
 
-// Fetch all classes for dropdowns
+// -----------------------------------------------------------------------------
+// 1. Load Classes & Active Class Student Roster
+// -----------------------------------------------------------------------------
 $classesStmt = $pdo->query("SELECT id, class_name FROM classes ORDER BY class_name ASC");
 $classes = $classesStmt->fetchAll();
 
-// Determine selected class for the "Mark Attendance" form
-// Defaults to the first class if available, or ?form_class_id=... if passed
+// Use requested form_class_id if valid; otherwise default to the first available class
 $selectedFormClassId = isset($_GET['form_class_id'])
     ? (int) $_GET['form_class_id']
     : (!empty($classes) ? (int) $classes[0]['id'] : 0);
 
-// Fetch students for the selected class
+// Fetch students belonging to the selected class using a prepared statement
 $students = [];
 if ($selectedFormClassId > 0) {
     $studentsStmt = $pdo->prepare(
@@ -24,7 +30,9 @@ if ($selectedFormClassId > 0) {
     $students = $studentsStmt->fetchAll();
 }
 
-// Filters for the bottom "Attendance Records" table
+// -----------------------------------------------------------------------------
+// 2. Filter & Query Attendance Records (with INNER JOINs)
+// -----------------------------------------------------------------------------
 $filterDate = isset($_GET['date']) && preg_match('/^\d{4}-\d{2}-\d{2}$/', $_GET['date'])
     ? $_GET['date']
     : '';
@@ -32,6 +40,7 @@ $filterClassId = isset($_GET['class_id']) && $_GET['class_id'] !== ''
     ? (int) $_GET['class_id']
     : 0;
 
+// Combine attendance, students, and classes so readable names/codes appear in logs
 $recordsSql = "SELECT
                  a.attendance_date,
                  c.class_name,
@@ -61,8 +70,31 @@ $recordsStmt = $pdo->prepare($recordsSql);
 $recordsStmt->execute($params);
 $records = $recordsStmt->fetchAll();
 
+// -----------------------------------------------------------------------------
+// 3. Compute Summary Counters & View Helpers
+// -----------------------------------------------------------------------------
+$summary = [
+    'total'   => count($records),
+    'present' => 0,
+    'late'    => 0,
+    'absent'  => 0,
+];
+
+foreach ($records as $record) {
+    if ($record['status'] === 'Present') {
+        $summary['present']++;
+    } elseif ($record['status'] === 'Late') {
+        $summary['late']++;
+    } elseif ($record['status'] === 'Absent') {
+        $summary['absent']++;
+    }
+}
+
 $savedNotice = isset($_GET['saved']) && $_GET['saved'] === '1';
 
+/**
+ * Map attendance status to its corresponding CSS badge class.
+ */
 function statusBadgeClass(string $status): string {
     return match ($status) {
         'Absent' => 'badge-absent',
@@ -82,18 +114,21 @@ function statusBadgeClass(string $status): string {
 <body>
   <header>
     <h1>Student Attendance System</h1>
-    <p>Mark daily attendance and review recorded logs.</p>
+    <p>
+      Mark daily attendance and review recorded logs.
+      | <a href="manage.php">Manage Classes &amp; Students</a>
+    </p>
     <?php if ($savedNotice): ?>
       <p role="status"><strong>Attendance saved to database.</strong></p>
     <?php endif; ?>
   </header>
 
   <main>
-    <!-- 1. Mark Attendance Form -->
+    <!-- Section 1: Mark Attendance Form -->
     <section aria-labelledby="mark-attendance-heading">
       <h2 id="mark-attendance-heading">Mark Attendance</h2>
 
-      <!-- Class switcher GET form so changing class loads that class's students -->
+      <!-- GET form to switch classes and load that class's enrolled students -->
       <form id="class-switch-form" action="index.php" method="GET" class="filters">
         <div>
           <label for="form_class_id">Select Class to Load Students</label>
@@ -119,6 +154,7 @@ function statusBadgeClass(string $status): string {
         </div>
       </form>
 
+      <!-- POST form to submit daily attendance to save_attendance.php -->
       <form id="attendance-form" action="save_attendance.php" method="POST">
         <input type="hidden" name="class_id" value="<?= (int) $selectedFormClassId ?>" />
 
@@ -145,17 +181,17 @@ function statusBadgeClass(string $status): string {
               </tr>
             <?php else: ?>
               <?php foreach ($students as $student): ?>
-                <?php $sid = (int) $student['id']; ?>
-                <tr data-student-id="<?= $sid ?>">
+                <?php $studentId = (int) $student['id']; ?>
+                <tr data-student-id="<?= $studentId ?>">
                   <td><?= htmlspecialchars($student['student_code']) ?></td>
                   <td><?= htmlspecialchars($student['full_name']) ?></td>
                   <td class="radio-group">
-                    <label><input type="radio" name="status[<?= $sid ?>]" value="Present" checked required /> Present</label>
-                    <label><input type="radio" name="status[<?= $sid ?>]" value="Absent" /> Absent</label>
-                    <label><input type="radio" name="status[<?= $sid ?>]" value="Late" /> Late</label>
+                    <label><input type="radio" name="status[<?= $studentId ?>]" value="Present" checked required /> Present</label>
+                    <label><input type="radio" name="status[<?= $studentId ?>]" value="Absent" /> Absent</label>
+                    <label><input type="radio" name="status[<?= $studentId ?>]" value="Late" /> Late</label>
                   </td>
                   <td>
-                    <input type="text" name="remarks[<?= $sid ?>]" placeholder="Optional note" />
+                    <input type="text" name="remarks[<?= $studentId ?>]" placeholder="Optional note" />
                   </td>
                 </tr>
               <?php endforeach; ?>
@@ -171,7 +207,7 @@ function statusBadgeClass(string $status): string {
 
     <hr />
 
-    <!-- 2. Attendance Records / Summary View -->
+    <!-- Section 2: Attendance Records & Summary -->
     <section aria-labelledby="records-heading">
       <h2 id="records-heading">Attendance Records</h2>
 
@@ -213,6 +249,25 @@ function statusBadgeClass(string $status): string {
           </a>
         </div>
       </form>
+
+      <div class="summary-grid" aria-label="Attendance summary counts">
+        <div class="summary-card">
+          <span class="summary-label">Total Logs</span>
+          <strong class="summary-value"><?= (int) $summary['total'] ?></strong>
+        </div>
+        <div class="summary-card summary-present">
+          <span class="summary-label">Present</span>
+          <strong class="summary-value"><?= (int) $summary['present'] ?></strong>
+        </div>
+        <div class="summary-card summary-late">
+          <span class="summary-label">Late</span>
+          <strong class="summary-value"><?= (int) $summary['late'] ?></strong>
+        </div>
+        <div class="summary-card summary-absent">
+          <span class="summary-label">Absent</span>
+          <strong class="summary-value"><?= (int) $summary['absent'] ?></strong>
+        </div>
+      </div>
 
       <table>
         <thead>
