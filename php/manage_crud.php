@@ -1,8 +1,19 @@
 <?php
+/* ==========================================================================
+   1. SESSION, DATABASE CONNECTION & REDIRECT HELPER
+   ========================================================================== */
 session_start();
-require 'db.php';
+require __DIR__ . '/../db.php';
 
-function redirectHomeWithMsg(string $type, string $message, string $tab = 'classes', string $returnView = 'manage'): void {
+/**
+ * Stores a flash message in session and redirects back to the manage view.
+ */
+function redirectHomeWithMsg(
+    string $type,
+    string $message,
+    string $tab = 'classes',
+    string $returnView = 'manage'
+): void {
     $_SESSION['crud_notice'] = ['type' => $type, 'text' => $message];
     $allowedTabs = ['classes', 'students', 'attendance'];
     $safeTab = in_array($tab, $allowedTabs, true) ? $tab : 'classes';
@@ -11,54 +22,61 @@ function redirectHomeWithMsg(string $type, string $message, string $tab = 'class
     exit;
 }
 
+/* ==========================================================================
+   2. REQUEST VALIDATION & ROUTING
+   ========================================================================== */
 if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
     header('Location: index.php?view=home');
     exit;
 }
 
-$entity = $_POST['entity'] ?? '';
-$action = $_POST['action'] ?? '';
+$entity = (string) ($_POST['entity'] ?? '');
+$action = (string) ($_POST['action'] ?? '');
+$returnView = (string) ($_POST['return_view'] ?? 'manage');
 
 try {
-    // ===========================
-    // 1. CLASSES CRUD
-    // ===========================
+    /* ======================================================================
+       3. FEATURE: CLASSES CRUD
+       ====================================================================== */
     if ($entity === 'classes') {
         if ($action === 'create') {
             $className = trim((string) ($_POST['class_name'] ?? ''));
             if ($className === '') {
-                redirectHomeWithMsg('error', 'Class name is required.', 'classes');
+                redirectHomeWithMsg('error', 'Class name is required.', 'classes', $returnView);
             }
+
             $stmt = $pdo->prepare("INSERT INTO classes (class_name) VALUES (:class_name)");
             $stmt->execute([':class_name' => $className]);
-            redirectHomeWithMsg('success', 'Class "' . $className . '" created.', 'classes');
+            redirectHomeWithMsg('success', 'Class "' . $className . '" created.', 'classes', $returnView);
         }
 
         if ($action === 'update') {
             $id = (int) ($_POST['id'] ?? 0);
             $className = trim((string) ($_POST['class_name'] ?? ''));
             if ($id <= 0 || $className === '') {
-                redirectHomeWithMsg('error', 'Valid class ID and class name are required.', 'classes');
+                redirectHomeWithMsg('error', 'Valid class ID and class name are required.', 'classes', $returnView);
             }
+
             $stmt = $pdo->prepare("UPDATE classes SET class_name = :class_name WHERE id = :id");
             $stmt->execute([':class_name' => $className, ':id' => $id]);
-            redirectHomeWithMsg('success', 'Class updated to "' . $className . '".', 'classes');
+            redirectHomeWithMsg('success', 'Class updated to "' . $className . '".', 'classes', $returnView);
         }
 
         if ($action === 'delete') {
             $id = (int) ($_POST['id'] ?? 0);
             if ($id <= 0) {
-                redirectHomeWithMsg('error', 'Invalid class ID.', 'classes');
+                redirectHomeWithMsg('error', 'Invalid class ID.', 'classes', $returnView);
             }
+
             $stmt = $pdo->prepare("DELETE FROM classes WHERE id = :id");
             $stmt->execute([':id' => $id]);
-            redirectHomeWithMsg('success', 'Class deleted.', 'classes');
+            redirectHomeWithMsg('success', 'Class deleted.', 'classes', $returnView);
         }
     }
 
-    // ===========================
-    // 2. STUDENTS CRUD
-    // ===========================
+    /* ======================================================================
+       4. FEATURE: STUDENTS CRUD
+       ====================================================================== */
     if ($entity === 'students') {
         if ($action === 'create') {
             $classId = (int) ($_POST['class_id'] ?? 0);
@@ -66,7 +84,7 @@ try {
             $fullName = trim((string) ($_POST['full_name'] ?? ''));
 
             if ($classId <= 0 || $studentCode === '' || $fullName === '') {
-                redirectHomeWithMsg('error', 'Class, Student ID, and Full Name are required.', 'students');
+                redirectHomeWithMsg('error', 'Class, Student ID, and Full Name are required.', 'students', $returnView);
             }
 
             $stmt = $pdo->prepare(
@@ -78,7 +96,7 @@ try {
                 ':student_code' => $studentCode,
                 ':full_name'    => $fullName,
             ]);
-            redirectHomeWithMsg('success', 'Student "' . $fullName . '" added.', 'students');
+            redirectHomeWithMsg('success', 'Student "' . $fullName . '" added.', 'students', $returnView);
         }
 
         if ($action === 'update') {
@@ -88,7 +106,7 @@ try {
             $fullName = trim((string) ($_POST['full_name'] ?? ''));
 
             if ($id <= 0 || $classId <= 0 || $studentCode === '' || $fullName === '') {
-                redirectHomeWithMsg('error', 'All student fields are required for update.', 'students');
+                redirectHomeWithMsg('error', 'All student fields are required for update.', 'students', $returnView);
             }
 
             $stmt = $pdo->prepare(
@@ -102,23 +120,24 @@ try {
                 ':full_name'    => $fullName,
                 ':id'           => $id,
             ]);
-            redirectHomeWithMsg('success', 'Student "' . $fullName . '" updated.', 'students');
+            redirectHomeWithMsg('success', 'Student "' . $fullName . '" updated.', 'students', $returnView);
         }
 
         if ($action === 'delete') {
             $id = (int) ($_POST['id'] ?? 0);
             if ($id <= 0) {
-                redirectHomeWithMsg('error', 'Invalid student ID.', 'students');
+                redirectHomeWithMsg('error', 'Invalid student ID.', 'students', $returnView);
             }
+
             $stmt = $pdo->prepare("DELETE FROM students WHERE id = :id");
             $stmt->execute([':id' => $id]);
-            redirectHomeWithMsg('success', 'Student deleted.', 'students');
+            redirectHomeWithMsg('success', 'Student deleted.', 'students', $returnView);
         }
     }
 
-    // ===========================
-    // 3. ATTENDANCE CRUD
-    // ===========================
+    /* ======================================================================
+       5. FEATURE: ATTENDANCE LOGS CRUD (WEEKDAY ENFORCED)
+       ====================================================================== */
     if ($entity === 'attendance') {
         $allowedStatuses = ['Present', 'Absent', 'Late', 'Excused'];
 
@@ -129,12 +148,12 @@ try {
             $remarks = trim((string) ($_POST['remarks'] ?? ''));
 
             if ($studentId <= 0 || !preg_match('/^\d{4}-\d{2}-\d{2}$/', $attendanceDate) || !in_array($status, $allowedStatuses, true)) {
-                redirectHomeWithMsg('error', 'Select a valid student, date, and status.', 'attendance');
+                redirectHomeWithMsg('error', 'Select a valid student, date, and status.', 'attendance', $returnView);
             }
 
             $dayOfWeek = (int) date('N', strtotime($attendanceDate));
             if ($dayOfWeek > 5) {
-                redirectHomeWithMsg('error', 'Attendance date must be a weekday (Monday–Friday).', 'attendance');
+                redirectHomeWithMsg('error', 'Attendance date must be a weekday (Monday–Friday).', 'attendance', $returnView);
             }
 
             // Look up the student's class_id automatically
@@ -142,7 +161,7 @@ try {
             $stuStmt->execute([':id' => $studentId]);
             $stuRow = $stuStmt->fetch();
             if (!$stuRow) {
-                redirectHomeWithMsg('error', 'Selected student does not exist.', 'attendance');
+                redirectHomeWithMsg('error', 'Selected student does not exist.', 'attendance', $returnView);
             }
 
             $stmt = $pdo->prepare(
@@ -160,7 +179,7 @@ try {
                 ':status'          => $status,
                 ':remarks'         => $remarks !== '' ? $remarks : null,
             ]);
-            redirectHomeWithMsg('success', 'Attendance log saved.', 'attendance');
+            redirectHomeWithMsg('success', 'Attendance log saved.', 'attendance', $returnView);
         }
 
         if ($action === 'update') {
@@ -170,12 +189,12 @@ try {
             $remarks = trim((string) ($_POST['remarks'] ?? ''));
 
             if ($id <= 0 || !preg_match('/^\d{4}-\d{2}-\d{2}$/', $attendanceDate) || !in_array($status, $allowedStatuses, true)) {
-                redirectHomeWithMsg('error', 'Invalid attendance record update values.', 'attendance');
+                redirectHomeWithMsg('error', 'Invalid attendance record update values.', 'attendance', $returnView);
             }
 
             $dayOfWeek = (int) date('N', strtotime($attendanceDate));
             if ($dayOfWeek > 5) {
-                redirectHomeWithMsg('error', 'Attendance date must be a weekday (Monday–Friday).', 'attendance');
+                redirectHomeWithMsg('error', 'Attendance date must be a weekday (Monday–Friday).', 'attendance', $returnView);
             }
 
             $stmt = $pdo->prepare(
@@ -189,21 +208,22 @@ try {
                 ':remarks'         => $remarks !== '' ? $remarks : null,
                 ':id'              => $id,
             ]);
-            redirectHomeWithMsg('success', 'Attendance record updated.', 'attendance');
+            redirectHomeWithMsg('success', 'Attendance record updated.', 'attendance', $returnView);
         }
 
         if ($action === 'delete') {
             $id = (int) ($_POST['id'] ?? 0);
             if ($id <= 0) {
-                redirectHomeWithMsg('error', 'Invalid attendance ID.', 'attendance');
+                redirectHomeWithMsg('error', 'Invalid attendance ID.', 'attendance', $returnView);
             }
+
             $stmt = $pdo->prepare("DELETE FROM attendance WHERE id = :id");
             $stmt->execute([':id' => $id]);
-            redirectHomeWithMsg('success', 'Attendance record deleted.', 'attendance');
+            redirectHomeWithMsg('success', 'Attendance record deleted.', 'attendance', $returnView);
         }
     }
 
-    redirectHomeWithMsg('error', 'Unsupported CRUD request.', 'classes');
+    redirectHomeWithMsg('error', 'Unsupported CRUD request.', 'classes', $returnView);
 } catch (Throwable $e) {
-    redirectHomeWithMsg('error', 'Database error: ' . $e->getMessage(), $entity ?: 'classes');
+    redirectHomeWithMsg('error', 'Database error: ' . $e->getMessage(), $entity ?: 'classes', $returnView);
 }

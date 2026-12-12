@@ -1,5 +1,8 @@
 <?php
-require 'db.php';
+/* ==========================================================================
+   1. DATABASE CONNECTION & REQUEST VALIDATION
+   ========================================================================== */
+require __DIR__ . '/../db.php';
 
 if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
     header('Location: index.php?view=excused');
@@ -11,6 +14,9 @@ if ($attendanceId <= 0 || !isset($_FILES['proof_file'])) {
     exit('Invalid request or missing file.');
 }
 
+/* ==========================================================================
+   2. UPLOAD ERROR, SIZE & FILE TYPE VALIDATION
+   ========================================================================== */
 $file = $_FILES['proof_file'];
 if ($file['error'] !== UPLOAD_ERR_OK) {
     exit('File upload failed with error code: ' . (int) $file['error']);
@@ -38,7 +44,10 @@ if (!isset($allowedExtensions[$ext]) || !in_array($mime, $allowedExtensions, tru
     exit('Only PDF, JPG, PNG, or WEBP files are allowed.');
 }
 
-$uploadDir = __DIR__ . '/uploads';
+/* ==========================================================================
+   3. RECORD VERIFICATION & FILE STORAGE
+   ========================================================================== */
+$uploadDir = __DIR__ . '/../uploads';
 if (!is_dir($uploadDir)) {
     mkdir($uploadDir, 0755, true);
 }
@@ -67,6 +76,9 @@ if (!empty($existing['proof_file'])) {
     }
 }
 
+/* ==========================================================================
+   4. DATABASE UPDATE & REDIRECT
+   ========================================================================== */
 $updateStmt = $pdo->prepare("UPDATE attendance SET proof_file = :proof_file WHERE id = :id");
 $updateStmt->execute([
     ':proof_file' => $newFileName,
