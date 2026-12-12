@@ -15,6 +15,7 @@ $selectedFormClassId = isset($_GET['form_class_id'])
 $students = [];
 if ($selectedFormClassId > 0) {
     $studentsStmt = $pdo->prepare(
+      // SQL Query ma'am
         "SELECT id, student_code, full_name
          FROM students
          WHERE class_id = :class_id
