@@ -1,23 +1,53 @@
+/* ==========================================================================
+   1. DATE & WEEKDAY HELPERS
+   ========================================================================== */
+
+/**
+ * Returns true if a YYYY-MM-DD string is Monday–Friday.
+ */
+function isWeekdayDateString(value) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return true;
+  const [y, m, d] = value.split("-").map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  const day = dt.getUTCDay(); // 0 = Sun, 6 = Sat
+  return day !== 0 && day !== 6;
+}
+
+/**
+ * Snaps weekend dates (Saturday/Sunday) on a date input to the next Monday.
+ */
+function enforceWeekdayInput(input) {
+  if (!input) return;
+
+  input.addEventListener("change", () => {
+    if (!input.value) return;
+    if (!isWeekdayDateString(input.value)) {
+      const [y, m, d] = input.value.split("-").map(Number);
+      const dt = new Date(Date.UTC(y, m - 1, d));
+      // Snap Saturday (+2) or Sunday (+1) to Monday
+      const shift = dt.getUTCDay() === 6 ? 2 : 1;
+      dt.setUTCDate(dt.getUTCDate() + shift);
+      input.value = dt.toISOString().slice(0, 10);
+      alert("Only weekdays (Monday–Friday) are allowed. Moved to the next Monday.");
+    }
+  });
+}
+
+/* ==========================================================================
+   2. PAGE INITIALIZATION & FEATURES
+   ========================================================================== */
 document.addEventListener("DOMContentLoaded", () => {
+  // --- Feature: Mark Attendance (Default Date & Bulk Status Toggles) ---
   const attendanceDateInput = document.getElementById("attendance_date");
   const markAllPresentBtn = document.getElementById("mark-all-present");
   const markAllAbsentBtn = document.getElementById("mark-all-absent");
   const studentRowsBody = document.getElementById("student-rows");
 
-  const filterForm = document.getElementById("filter-form");
-  const filterDateInput = document.getElementById("filter_date");
-  const filterClassSelect = document.getElementById("filter_class");
-  const filterStatusSelect = document.getElementById("filter_status");
-  const resetFilterBtn = document.getElementById("reset-filter");
-  const recordsTbody = document.getElementById("records-tbody");
-
-  // Default attendance date to today if empty
   if (attendanceDateInput && !attendanceDateInput.value) {
     const today = new Date().toISOString().split("T")[0];
     attendanceDateInput.value = today;
   }
 
-  // Bulk set status radios for all visible student rows
   function setAllStatuses(statusValue) {
     if (!studentRowsBody) return;
     const radios = studentRowsBody.querySelectorAll(
@@ -31,16 +61,24 @@ document.addEventListener("DOMContentLoaded", () => {
   markAllPresentBtn?.addEventListener("click", () => setAllStatuses("Present"));
   markAllAbsentBtn?.addEventListener("click", () => setAllStatuses("Absent"));
 
+  // --- Feature: Static / Offline Records Preview Filtering ---
+  const filterForm = document.getElementById("filter-form");
+  const filterDateInput = document.getElementById("filter_date");
+  const filterClassSelect = document.getElementById("filter_class");
+  const filterStatusSelect = document.getElementById("filter_status");
+  const resetFilterBtn = document.getElementById("reset-filter");
+  const recordsTbody = document.getElementById("records-tbody");
+
   function matchesStatusFilter(rowStatus, selectedStatus) {
     if (!selectedStatus) return true;
     if (selectedStatus === "absents_lates") {
-      return rowStatus === "Absent" || rowStatus === "Late";
+      return rowStatus === "Absent" || rowStatus === "Late" || rowStatus === "Excused";
     }
     return rowStatus === selectedStatus;
   }
 
-  // Client-side preview filter (when testing static HTML without PHP reload)
   filterForm?.addEventListener("submit", (event) => {
+    // Allow normal PHP GET submission when served over HTTP from a .php page
     if (
       !recordsTbody ||
       (window.location.protocol.startsWith("http") &&
@@ -78,36 +116,11 @@ document.addEventListener("DOMContentLoaded", () => {
       row.style.display = "";
     });
   });
-});
-function isWeekdayDateString(value) {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return true;
-  const [y, m, d] = value.split('-').map(Number);
-  const dt = new Date(Date.UTC(y, m - 1, d));
-  const day = dt.getUTCDay(); // 0 = Sun, 6 = Sat
-  return day !== 0 && day !== 6;
-}
 
-function enforceWeekdayInput(input) {
-  if (!input) return;
-
-  input.addEventListener('change', () => {
-    if (!input.value) return;
-    if (!isWeekdayDateString(input.value)) {
-      const [y, m, d] = input.value.split('-').map(Number);
-      const dt = new Date(Date.UTC(y, m - 1, d));
-      // Snap Saturday (+2) or Sunday (+1) to Monday
-      const shift = dt.getUTCDay() === 6 ? 2 : 1;
-      dt.setUTCDate(dt.getUTCDate() + shift);
-      input.value = dt.toISOString().slice(0, 10);
-      alert('Only weekdays (Monday–Friday) are allowed. Moved to the next Monday.');
-    }
-  });
-}
-
-document.addEventListener('DOMContentLoaded', () => {
-  enforceWeekdayInput(document.getElementById('attendance_date'));
-  enforceWeekdayInput(document.getElementById('filter_date'));
-  enforceWeekdayInput(document.getElementById('excused_date'));
-  enforceWeekdayInput(document.getElementById('warnings_date'));
-  enforceWeekdayInput(document.getElementById('new_att_date'));
+  // --- Feature: Weekday Enforcement Across Date Inputs ---
+  enforceWeekdayInput(attendanceDateInput);
+  enforceWeekdayInput(filterDateInput);
+  enforceWeekdayInput(document.getElementById("excused_date"));
+  enforceWeekdayInput(document.getElementById("warnings_date"));
+  enforceWeekdayInput(document.getElementById("new_att_date"));
 });

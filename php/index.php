@@ -455,8 +455,8 @@ if ($view === 'warnings' && $schemaCheck['ok']) {
       <p class="notice" role="status"><strong>Excuse proof file attached successfully.</strong></p>
     <?php endif; ?>
 
-    <!-- ====================================================================
-         VIEW 1: HOME OVERVIEW & QUICK DATA LAUNCHER
+   <!-- ====================================================================
+         VIEW 1: HOME OVERVIEW
          ==================================================================== -->
     <?php if ($view === 'home'): ?>
       <section aria-labelledby="home-heading" class="panel-card home-hero">
@@ -486,9 +486,6 @@ if ($view === 'warnings' && $schemaCheck['ok']) {
 
         <div class="bulk-actions home-actions">
           <a class="btn-link btn-primary btn-lg" href="index.php?view=mark">Mark Attendance</a>
-          <a class="btn-link btn-lg" href="index.php?view=manage&manage_tab=classes">Manage Classes</a>
-          <a class="btn-link btn-lg" href="index.php?view=manage&manage_tab=students">Manage Students</a>
-          <a class="btn-link btn-lg" href="index.php?view=manage&manage_tab=attendance">Manage Attendance</a>
         </div>
       </section>
 
@@ -503,6 +500,21 @@ if ($view === 'warnings' && $schemaCheck['ok']) {
             <a href="index.php?view=manage&manage_tab=classes" class="nav-btn">Classes</a>
             <a href="index.php?view=manage&manage_tab=students" class="nav-btn">Students</a>
             <a href="index.php?view=manage&manage_tab=attendance" class="nav-btn">Attendance</a>
+          </div>
+        </div>
+      </section>
+
+      <section aria-labelledby="monitoring-reports-heading" class="panel-card" style="margin-top: 1.5rem;">
+        <div class="manage-header">
+          <div>
+            <h2 id="monitoring-reports-heading" class="section-title">Attendance Monitoring &amp; Records</h2>
+            <p class="section-subtitle">Review excused absences with proof, check 3-week absence warnings, or browse all attendance records.</p>
+          </div>
+
+          <div class="manage-tabs" aria-label="Monitoring and Records Links">
+            <a href="index.php?view=excused" class="nav-btn">Excused Absences</a>
+            <a href="index.php?view=warnings" class="nav-btn">Warnings</a>
+            <a href="index.php?view=records" class="nav-btn">Attendance Records</a>
           </div>
         </div>
       </section>
@@ -678,7 +690,8 @@ if ($view === 'warnings' && $schemaCheck['ok']) {
             <input type="hidden" name="action" value="create" />
             <input type="hidden" name="return_view" value="manage" />
 
-            <div class="field-group" style="flex: 1;">
+            <!-- Row 1: Full-width Student selector -->
+            <div class="field-group field-full-row">
               <label for="new_att_student">Student</label>
               <select id="new_att_student" name="student_id" required>
                 <?php foreach ($homeStudents as $s): ?>
@@ -689,6 +702,7 @@ if ($view === 'warnings' && $schemaCheck['ok']) {
               </select>
             </div>
 
+            <!-- Row 2: Date, Status, Remarks & Submit -->
             <div class="field-group">
               <label for="new_att_date">Date (Weekday)</label>
               <input type="date" id="new_att_date" name="attendance_date" required />
@@ -704,7 +718,7 @@ if ($view === 'warnings' && $schemaCheck['ok']) {
               </select>
             </div>
 
-            <div class="field-group">
+            <div class="field-group" style="flex: 1;">
               <label for="new_att_remarks">Remarks</label>
               <input type="text" id="new_att_remarks" name="remarks" placeholder="Optional note" />
             </div>
