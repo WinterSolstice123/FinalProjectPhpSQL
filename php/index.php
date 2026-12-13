@@ -404,7 +404,7 @@ if ($view === 'warnings' && $schemaCheck['ok']) {
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Student Attendance System</title>
-  <link rel="stylesheet" href="../css/style.css?v=4" />
+  <link rel="stylesheet" href="../css/style.css?v=5" />
 </head>
 <body>
   <!-- ======================================================================
@@ -1158,6 +1158,10 @@ if ($view === 'warnings' && $schemaCheck['ok']) {
             </div>
 
             <div class="pie-section">
+              <div class="pie-toolbar">
+                <span id="legend-lock-hint" class="pie-hint">Hover to preview · Click to lock</span>
+                <button type="button" id="clear-legend-filter" class="btn-secondary btn-xs">Clear</button>
+              </div>
               <h4 class="pie-heading">Status Breakdown</h4>
               <div class="pie-chart-wrap">
                 <div
@@ -1168,11 +1172,19 @@ if ($view === 'warnings' && $schemaCheck['ok']) {
                 ></div>
               </div>
 
-              <ul class="pie-legend">
-                <li><span class="legend-dot dot-present"></span> Present (<?= $presentCount ?>)</li>
-                <li><span class="legend-dot dot-late"></span> Late (<?= $lateCount ?>)</li>
-                <li><span class="legend-dot dot-absent"></span> Absent (<?= $absentCount ?>)</li>
-                <li><span class="legend-dot dot-excused"></span> Excused (<?= $excusedCount ?>)</li>
+              <ul id="status-legend-list" class="pie-legend">
+                <li class="legend-item" data-status="Present">
+                  <span class="legend-dot dot-present"></span> Present (<?= $presentCount ?>)
+                </li>
+                <li class="legend-item" data-status="Late">
+                  <span class="legend-dot dot-late"></span> Late (<?= $lateCount ?>)
+                </li>
+                <li class="legend-item" data-status="Absent">
+                  <span class="legend-dot dot-absent"></span> Absent (<?= $absentCount ?>)
+                </li>
+                <li class="legend-item" data-status="Excused">
+                  <span class="legend-dot dot-excused"></span> Excused (<?= $excusedCount ?>)
+                </li>
               </ul>
             </div>
           </aside>

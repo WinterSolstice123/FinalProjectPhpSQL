@@ -117,6 +117,68 @@ document.addEventListener("DOMContentLoaded", () => {
     });
   });
 
+  // --- Feature: Status Breakdown Legend Hover Preview & Click-to-Lock ---
+  const legendList = document.getElementById("status-legend-list");
+  const clearLegendBtn = document.getElementById("clear-legend-filter");
+  const legendLockHint = document.getElementById("legend-lock-hint");
+
+  if (legendList && recordsTbody) {
+    let lockedStatus = "";
+    let hoveredStatus = "";
+    const legendItems = Array.from(legendList.querySelectorAll(".legend-item[data-status]"));
+
+    function applyLegendHighlight() {
+      const activeStatus = hoveredStatus || lockedStatus;
+      const rows = Array.from(recordsTbody.querySelectorAll("tr"));
+
+      rows.forEach((row) => {
+        if (!row.dataset.status) {
+          row.classList.remove("row-dimmed");
+          return;
+        }
+        const isMatch = !activeStatus || row.dataset.status === activeStatus;
+        row.classList.toggle("row-dimmed", !isMatch);
+      });
+
+      legendItems.forEach((item) => {
+        item.classList.toggle("is-locked", item.dataset.status === lockedStatus);
+      });
+
+      if (legendLockHint) {
+        legendLockHint.textContent = lockedStatus
+          ? `Locked: ${lockedStatus}`
+          : "Hover to preview · Click to lock";
+      }
+    }
+
+    legendItems.forEach((item) => {
+      const status = item.dataset.status || "";
+
+      item.addEventListener("mouseenter", () => {
+        hoveredStatus = status;
+        applyLegendHighlight();
+      });
+
+      item.addEventListener("mouseleave", () => {
+        if (hoveredStatus === status) {
+          hoveredStatus = "";
+          applyLegendHighlight();
+        }
+      });
+
+      item.addEventListener("click", () => {
+        lockedStatus = lockedStatus === status ? "" : status;
+        applyLegendHighlight();
+      });
+    });
+
+    clearLegendBtn?.addEventListener("click", () => {
+      lockedStatus = "";
+      hoveredStatus = "";
+      applyLegendHighlight();
+    });
+  }
+
   // --- Feature: Weekday Enforcement Across Date Inputs ---
   enforceWeekdayInput(attendanceDateInput);
   enforceWeekdayInput(filterDateInput);

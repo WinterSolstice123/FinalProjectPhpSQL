@@ -682,6 +682,47 @@ button[type="submit"]:hover,
 .dot-excused {
   background-color: #3b82f6;
 }
+.pie-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-bottom: 0.5rem;
+}
+
+.pie-hint {
+  font-size: 0.78rem;
+  color: #64748b;
+}
+
+.btn-xs {
+  padding: 0.2rem 0.55rem;
+  font-size: 0.78rem;
+}
+
+.pie-legend .legend-item {
+  cursor: pointer;
+  border-radius: 6px;
+  padding: 0.25rem 0.4rem;
+  transition: background-color 0.15s ease, opacity 0.15s ease;
+}
+
+.pie-legend .legend-item:hover {
+  background-color: #f1f5f9;
+}
+
+.pie-legend .legend-item.is-locked {
+  background-color: #e2e8f0;
+  font-weight: 600;
+}
+
+#records-tbody tr {
+  transition: opacity 0.15s ease, background-color 0.15s ease;
+}
+
+#records-tbody tr.row-dimmed {
+  opacity: 0.2;
+}
 
 /* ==========================================================================
    8. MANAGE DATA TAB (CRUD)
