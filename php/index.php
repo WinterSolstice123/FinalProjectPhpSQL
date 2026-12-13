@@ -298,10 +298,11 @@ $selectedFormClassId = isset($_GET['form_class_id'])
 $students = [];
 if ($view === 'mark' && $selectedFormClassId > 0) {
     $studentsStmt = $pdo->prepare(
-        "SELECT id, student_code, full_name
-         FROM students
-         WHERE class_id = :class_id
-         ORDER BY student_code ASC, full_name ASC"
+        "SELECT s.id, s.student_code, s.full_name, c.class_name
+         FROM students s
+         INNER JOIN classes c ON c.id = s.class_id
+         WHERE s.class_id = :class_id
+         ORDER BY s.full_name ASC"  
     );
     $studentsStmt->execute([':class_id' => $selectedFormClassId]);
     $students = $studentsStmt->fetchAll();
