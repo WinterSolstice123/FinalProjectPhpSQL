@@ -302,7 +302,7 @@ if ($view === 'mark' && $selectedFormClassId > 0) {
          FROM students s
          INNER JOIN classes c ON c.id = s.class_id
          WHERE s.class_id = :class_id
-         ORDER BY s.full_name ASC"  
+         ORDER BY s.full_name ASC"
     );
     $studentsStmt->execute([':class_id' => $selectedFormClassId]);
     $students = $studentsStmt->fetchAll();
@@ -405,7 +405,7 @@ if ($view === 'warnings' && $schemaCheck['ok']) {
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Student Attendance System</title>
-  <link rel="stylesheet" href="../css/style.css?v=5" />
+  <link rel="stylesheet" href="../css/style.css?v=6" />
 </head>
 <body>
   <!-- ======================================================================
@@ -820,6 +820,27 @@ if ($view === 'warnings' && $schemaCheck['ok']) {
           </div>
         </form>
 
+        <div class="sub-card search-toolbar">
+          <div class="search-input-wrap">
+            <label for="mark-student-search">Search Student</label>
+            <div class="search-box-inner">
+              <span class="search-icon" aria-hidden="true">&#128269;</span>
+              <input
+                type="search"
+                id="mark-student-search"
+                class="search-control"
+                placeholder="Search by name or student ID (e.g., 202410339 or Abad)..."
+                autocomplete="off"
+              />
+            </div>
+          </div>
+
+          <div class="search-toolbar-meta">
+            <span id="mark-search-count" class="search-count-pill"></span>
+            <button type="button" id="clear-mark-search" class="btn-secondary search-clear-btn">Clear</button>
+          </div>
+        </div>
+
         <form id="attendance-form" action="save_attendance.php" method="POST">
           <input type="hidden" name="class_id" value="<?= (int) $selectedFormClassId ?>" />
 
@@ -848,7 +869,11 @@ if ($view === 'warnings' && $schemaCheck['ok']) {
                 <?php else: ?>
                   <?php foreach ($students as $student): ?>
                     <?php $sid = (int) $student['id']; ?>
-                    <tr data-student-id="<?= $sid ?>">
+                    <tr
+                      data-student-id="<?= $sid ?>"
+                      data-student-code="<?= htmlspecialchars(strtolower((string) $student['student_code'])) ?>"
+                      data-student-name="<?= htmlspecialchars(strtolower((string) $student['full_name'])) ?>"
+                    >
                       <td><?= htmlspecialchars($student['student_code']) ?></td>
                       <td><?= htmlspecialchars($student['full_name']) ?></td>
                       <td class="radio-group">
@@ -1067,6 +1092,20 @@ if ($view === 'warnings' && $schemaCheck['ok']) {
                 <option value="Present" <?= $filterStatus === 'Present' ? 'selected' : '' ?>>Present Only</option>
               </select>
             </div>
+
+            <div class="field-group search-filter-group">
+              <label for="records-student-search">Search Student</label>
+              <div class="search-box-inner">
+                <span class="search-icon" aria-hidden="true">&#128269;</span>
+                <input
+                  type="search"
+                  id="records-student-search"
+                  class="search-control"
+                  placeholder="Name or student ID..."
+                  autocomplete="off"
+                />
+              </div>
+            </div>
           </div>
 
           <div class="stack-buttons">
@@ -1105,6 +1144,8 @@ if ($view === 'warnings' && $schemaCheck['ok']) {
                       data-date="<?= htmlspecialchars($row['attendance_date']) ?>"
                       data-class="<?= htmlspecialchars($row['class_name']) ?>"
                       data-status="<?= htmlspecialchars($row['status']) ?>"
+                      data-student-code="<?= htmlspecialchars(strtolower((string) $row['student_code'])) ?>"
+                      data-student-name="<?= htmlspecialchars(strtolower((string) $row['full_name'])) ?>"
                     >
                       <td><?= htmlspecialchars($row['attendance_date']) ?></td>
                       <td><?= htmlspecialchars($row['class_name']) ?></td>
@@ -1279,6 +1320,6 @@ if ($view === 'warnings' && $schemaCheck['ok']) {
     <?php endif; ?>
   </main>
 
-  <script src="../js/app.js?v=4" defer></script>
+  <script src="../js/app.js?v=6" defer></script>
 </body>
 </html>

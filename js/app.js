@@ -107,6 +107,104 @@ document.addEventListener("DOMContentLoaded", () => {
         matchesDate && matchesClass && matchesStatus ? "" : "none";
     });
   });
+  // --- Feature: Search Student by Name or Student ID in Mark Attendance ---
+  const markSearchInput = document.getElementById("mark-student-search");
+  const clearMarkSearchBtn = document.getElementById("clear-mark-search");
+  const markSearchCount = document.getElementById("mark-search-count");
+  const markTbody = document.getElementById("mark-attendance-tbody");
+
+  if (markSearchInput && markTbody) {
+    const studentRows = Array.from(markTbody.querySelectorAll("tr[data-student-name], tr[data-student-code]"));
+
+    function filterMarkStudents() {
+      const query = markSearchInput.value.trim().toLowerCase();
+      let visibleCount = 0;
+
+      studentRows.forEach((row) => {
+        const name = (row.dataset.studentName || "").toLowerCase();
+        const code = (row.dataset.studentCode || "").toLowerCase();
+        const textFallback = row.textContent.toLowerCase();
+
+        const matches =
+          !query ||
+          name.includes(query) ||
+          code.includes(query) ||
+          (!row.dataset.studentName && !row.dataset.studentCode && textFallback.includes(query));
+
+        row.style.display = matches ? "" : "none";
+        if (matches) {
+          visibleCount += 1;
+        }
+      });
+
+      if (markSearchCount) {
+        markSearchCount.textContent = query
+          ? `Showing ${visibleCount} of ${studentRows.length} students`
+          : "";
+      }
+    }
+
+    markSearchInput.addEventListener("input", filterMarkStudents);
+
+    clearMarkSearchBtn?.addEventListener("click", () => {
+      markSearchInput.value = "";
+      filterMarkStudents();
+      markSearchInput.focus();
+    });
+  }
+
+  // --- Reusable Live Search by Name or Student ID ---
+  function attachTableSearch({ inputId, clearId, countId, tbodyId }) {
+    const input = document.getElementById(inputId);
+    const clearBtn = document.getElementById(clearId);
+    const countEl = document.getElementById(countId);
+    const tbody = document.getElementById(tbodyId);
+
+    if (!input || !tbody) return;
+
+    const rows = Array.from(tbody.querySelectorAll("tr")).filter(
+      (row) => row.dataset.studentName !== undefined || row.dataset.studentCode !== undefined
+    );
+
+    function applySearch() {
+      const query = input.value.trim().toLowerCase();
+      let matched = 0;
+
+      rows.forEach((row) => {
+        const name = (row.dataset.studentName || "").toLowerCase();
+        const code = (row.dataset.studentCode || "").toLowerCase();
+        const isMatch = !query || name.includes(query) || code.includes(query);
+
+        row.style.display = isMatch ? "" : "none";
+        if (isMatch) matched += 1;
+      });
+
+      if (countEl) {
+        countEl.textContent = query ? `${matched} of ${rows.length} shown` : "";
+      }
+    }
+
+    input.addEventListener("input", applySearch);
+    clearBtn?.addEventListener("click", () => {
+      input.value = "";
+      applySearch();
+      input.focus();
+    });
+  }
+
+  attachTableSearch({
+    inputId: "mark-student-search",
+    clearId: "clear-mark-search",
+    countId: "mark-search-count",
+    tbodyId: "student-rows",
+  });
+
+  attachTableSearch({
+    inputId: "records-student-search",
+    clearId: null,
+    countId: null,
+    tbodyId: "records-tbody",
+  });
 
   resetFilterBtn?.addEventListener("click", () => {
     if (filterDateInput) filterDateInput.value = "";
